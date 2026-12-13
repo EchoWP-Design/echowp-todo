@@ -203,4 +203,26 @@ void main() {
     expect(applyTemplate('Katze füttern'), ('Katze füttern', 13));
     expect(applyTemplate('… lernen'), (' lernen', 0));
   });
+
+  test('Medaillen: Stufen 5/10/20/50/100, nächste Stufe, neu erreicht', () {
+    expect(medalFor(0), isNull);
+    expect(medalFor(4), isNull);
+    expect(medalFor(5), Medal.bronze);
+    expect(medalFor(19), Medal.silber);
+    expect(medalFor(20), Medal.gold);
+    expect(medalFor(50), Medal.platin);
+    expect(medalFor(250), Medal.diamant);
+    expect(nextMedal(0), Medal.bronze);
+    expect(nextMedal(12), Medal.gold);
+    expect(nextMedal(100), isNull);
+    expect(medalReached(4, 5), Medal.bronze);
+    expect(medalReached(5, 6), isNull);
+    expect(medalReached(10, 9), isNull);
+    expect(medalReached(99, 100), Medal.diamant);
+    // Zähler aus Firestore; negative Werte (Haken raus ohne Abhaken) zählen als 0
+    expect(Member.fromMap('a', {'name': 'Anna', 'color': 1, 'solved': 12}).solved, 12);
+    expect(Member.fromMap('a', {'name': 'Anna', 'color': 1, 'solved': -1}).solved, 0);
+    expect(Member.fromMap('a', {'name': 'Anna', 'color': 1}).solved, 0);
+    expect(Member.fromMap('a', {'name': 'Anna', 'color': 1, 'solved': 3}).toMap().containsKey('solved'), isFalse);
+  });
 }

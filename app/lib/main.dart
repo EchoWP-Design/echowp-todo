@@ -30,8 +30,11 @@ class EchoTodoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider.value(
-      value: state,
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: state),
+        ChangeNotifierProvider.value(value: state.focus),
+      ],
       child: MaterialApp(
         title: 'EchoWP ToDo',
         debugShowCheckedModeBanner: false,

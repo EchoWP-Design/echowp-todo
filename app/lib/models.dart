@@ -45,16 +45,66 @@ class Member {
   final String name;
   final int color;
 
-  const Member({required this.uid, required this.name, required this.color});
+  /// Anzahl abgehakter ToDos (für Medaillen). Wird nie über [toMap] geschrieben,
+  /// sondern nur per Zähler (+1 / −1) oder beim Zurücksetzen.
+  final int solved;
+
+  const Member({required this.uid, required this.name, required this.color, this.solved = 0});
 
   Map<String, dynamic> toMap() => {'name': name, 'color': color};
+
+  Member copyWith({String? name, int? color, int? solved}) =>
+      Member(uid: uid, name: name ?? this.name, color: color ?? this.color, solved: solved ?? this.solved);
 
   static Member fromMap(String uid, Map<String, dynamic> m) => Member(
         uid: uid,
         name: (m['name'] as String?)?.trim().isNotEmpty == true ? (m['name'] as String).trim() : 'Unbekannt',
         color: (m['color'] as num?)?.toInt() ?? personColors.first,
+        solved: max(0, (m['solved'] as num?)?.toInt() ?? 0),
       );
 }
+
+// ---------- Medaillen ----------
+
+/// Medaillen-Stufen nach Anzahl abgehakter ToDos.
+enum Medal {
+  bronze(5, 'Bronze', 0xFFCD7F32),
+  silber(10, 'Silber', 0xFFC9CED6),
+  gold(20, 'Gold', 0xFFFFC72C),
+  platin(50, 'Platin', 0xFF9FD8E8),
+  diamant(100, 'Diamant', 0xFF6FE3FF);
+
+  final int needed;
+  final String label;
+  final int color;
+  const Medal(this.needed, this.label, this.color);
+}
+
+/// Höchste erreichte Medaille, `null` unter 5 erledigten ToDos.
+Medal? medalFor(int solved) {
+  Medal? best;
+  for (final m in Medal.values) {
+    if (solved >= m.needed) best = m;
+  }
+  return best;
+}
+
+/// Nächste Stufe, `null` wenn Diamant erreicht ist.
+Medal? nextMedal(int solved) {
+  for (final m in Medal.values) {
+    if (solved < m.needed) return m;
+  }
+  return null;
+}
+
+/// Neue Medaille, falls der Zähler von [before] auf [after] eine Stufe überschreitet.
+Medal? medalReached(int before, int after) {
+  final a = medalFor(after);
+  return (a != null && a != medalFor(before) && after > before) ? a : null;
+}
+
+/// Zählt das Abhaken eines Eintrags für die Medaillen? Nur ToDos, keine Einkäufe.
+bool countsForMedals(Item i) => i.list == ListKind.todo;
 
 class Item {
   final String id;

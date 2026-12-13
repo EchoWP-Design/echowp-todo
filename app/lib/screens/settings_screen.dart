@@ -89,9 +89,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         _section('Familie'),
-        Wrap(spacing: 12, runSpacing: 8, children: [
-          for (final m in st.members) PersonTag(name: m.name, color: m.color),
-        ]),
+        for (final m in [...st.members]..sort((a, b) => b.solved.compareTo(a.solved)))
+          Padding(
+            key: ValueKey('mitglied_${m.uid}'),
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  PersonTag(name: m.uid == st.uid ? '${m.name} (ich)' : m.name, color: m.color, solved: m.solved),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 16, top: 2),
+                    child: Text(_medalText(m.solved),
+                        key: ValueKey('zaehler_${m.uid}'), style: const TextStyle(color: echoMuted, fontSize: 12)),
+                  ),
+                ]),
+              ),
+              if (st.isCreator && m.solved > 0)
+                IconButton(
+                  key: ValueKey('medaillen_loeschen_${m.uid}'),
+                  tooltip: 'Medaillen von ${m.name} löschen',
+                  icon: const Icon(Icons.delete_outline, color: echoMuted),
+                  onPressed: () async {
+                    if (await _confirm(context, 'Medaillen von ${m.name} löschen?',
+                        'Der Zähler (${m.solved} erledigte ToDos) wird auf 0 gesetzt.')) {
+                      await st.resetMedals(m.uid);
+                    }
+                  },
+                ),
+            ]),
+          ),
+        const SizedBox(height: 4),
+        const Text('Medaillen für abgehakte ToDos: 5 Bronze · 10 Silber · 20 Gold · 50 Platin · 100 Diamant',
+            style: TextStyle(color: echoMuted, fontSize: 12)),
+        if (st.isCreator && st.members.any((m) => m.solved > 0))
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const Key('alle_medaillen_loeschen'),
+              icon: const Icon(Icons.restart_alt, size: 18),
+              label: const Text('Alle Medaillen löschen'),
+              onPressed: () async {
+                if (await _confirm(context, 'Alle Medaillen löschen?',
+                    'Die Zähler aller Familienmitglieder werden auf 0 gesetzt.')) {
+                  await st.resetAllMedals();
+                }
+              },
+            ),
+          ),
         const SizedBox(height: 12),
         ListTile(
           contentPadding: EdgeInsets.zero,
@@ -158,6 +202,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ]),
     );
   }
+
+  static String _medalText(int solved) {
+    final next = nextMedal(solved);
+    final base = solved == 1 ? '1 ToDo erledigt' : '$solved ToDos erledigt';
+    return next == null ? '$base · höchste Stufe' : '$base · noch ${next.needed - solved} bis ${next.label}';
+  }
+
+  Future<bool> _confirm(BuildContext context, String title, String text) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: echoSurface,
+          title: Text(title),
+          content: Text(text),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')),
+            FilledButton(
+                key: const Key('bestaetigen'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Löschen')),
+          ],
+        ),
+      ) ==
+      true;
 
   Widget _section(String t) => Padding(
         padding: const EdgeInsets.only(top: 20, bottom: 8),

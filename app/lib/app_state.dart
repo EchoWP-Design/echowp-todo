@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'backend.dart';
+import 'focus_timer.dart';
 import 'models.dart';
 import 'services.dart';
 
@@ -16,6 +17,9 @@ class AppState extends ChangeNotifier {
   final SharedPreferences prefs;
 
   AppState({required this.backend, required this.device, required this.prefs});
+
+  /// Fokus-Timer (eigener Notifier, damit nicht die ganze App jede Sekunde neu zeichnet).
+  late final FocusTimer focus = FocusTimer(prefs: prefs, device: device, clock: () => clock());
 
   String? uid;
   String? code;
@@ -86,6 +90,7 @@ class AppState extends ChangeNotifier {
       await prefs.setString(Keys.uid, uid!);
       code = prefs.getString(Keys.code);
       if (code != null) await _listen();
+      focus.resume();
     } catch (e) {
       error = 'Verbindung fehlgeschlagen: $e';
     }
@@ -103,6 +108,7 @@ class AppState extends ChangeNotifier {
     }, onError: (Object e) => _fail(e));
     _itemSub = backend.items(c).listen(_onItems, onError: (Object e) => _fail(e));
     _markSeen(current);
+    unawaited(_loadCreator());
   }
 
   void _fail(Object e) {
@@ -214,7 +220,7 @@ class AppState extends ChangeNotifier {
   Future<void> updateMe(String name, int color) async {
     final c = code, u = uid;
     if (c == null || u == null) return;
-    final me = Member(uid: u, name: name.trim(), color: color);
+    final me = Member(uid: u, name: name.trim(), color: color, solved: memberById(u)?.solved ?? 0);
     await prefs.setString(Keys.name, me.name);
     await prefs.setInt(Keys.color, color);
     members = [...members.where((m) => m.uid != u), me];
@@ -240,6 +246,7 @@ class AppState extends ChangeNotifier {
       await prefs.remove(k);
     }
     code = null;
+    creator = null;
     members = const [];
     items = const [];
     await device.updateWidgets(const [], joined: false);
@@ -294,10 +301,54 @@ class AppState extends ChangeNotifier {
         ));
   }
 
-  Future<void> toggle(Item i) async {
+  /// Hakt ab bzw. nimmt den Haken raus. Bei ToDos zählt das Abhaken für die Medaillen der
+  /// Person, die abhakt; wird der Haken wieder rausgenommen, verliert die Person, die
+  /// abgehakt hatte, den Punkt wieder. Liefert eine neu erreichte eigene Medaille.
+  Future<Medal?> toggle(Item i) async {
     final m = me, c = code;
-    if (m == null || c == null) return;
-    await backend.setDone(c, i.id, !i.done, m);
+    if (m == null || c == null) return null;
+    final done = !i.done;
+    String? countFor;
+    if (countsForMedals(i)) {
+      final who = done ? m.uid : i.doneBy;
+      // Nur für Personen, die noch in der Familie sind (sonst schlägt die Änderung fehl).
+      if (who != null && memberById(who) != null) countFor = who;
+    }
+    final before = memberById(m.uid)?.solved ?? 0;
+    await backend.setDone(c, i.id, done, m, countFor: countFor);
+    return (done && countFor == m.uid) ? medalReached(before, before + 1) : null;
+  }
+
+  // ---------- Medaillen ----------
+
+  /// Gründer der Familie (darf Medaillen löschen).
+  String? creator;
+
+  bool get isCreator => uid != null && creator == uid;
+
+  Future<void> _loadCreator() async {
+    final c = code;
+    if (c == null) return;
+    try {
+      creator = await backend.familyCreator(c);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Gründer: $e');
+    }
+  }
+
+  /// Medaillen einer Person löschen (nur Gründer).
+  Future<void> resetMedals(String memberUid) async {
+    final c = code;
+    if (c == null || !isCreator) return;
+    await backend.resetSolved(c, memberUid);
+  }
+
+  /// Medaillen aller Familienmitglieder löschen (nur Gründer).
+  Future<void> resetAllMedals() async {
+    for (final m in members.where((m) => m.solved != 0).toList()) {
+      await resetMedals(m.uid);
+    }
   }
 
   Future<void> edit(Item i, String text) async {
@@ -324,6 +375,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    focus.dispose();
     _memberSub?.cancel();
     _itemSub?.cancel();
     super.dispose();

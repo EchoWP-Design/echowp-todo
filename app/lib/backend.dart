@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 
 import 'models.dart';
 
@@ -25,7 +26,15 @@ abstract class Backend {
   Future<void> addItem(String code, Item draft);
   Future<void> editItem(String code, String id, String text);
   Future<void> assign(String code, String id, List<Member> to);
-  Future<void> setDone(String code, String id, bool done, Member by);
+  /// Hakt ab oder nimmt den Haken raus. [countFor]: Person, deren Medaillen-Zähler sich
+  /// dabei um +1 (abhaken) bzw. −1 (Haken raus) ändert; `null` = kein Zähler.
+  Future<void> setDone(String code, String id, bool done, Member by, {String? countFor});
+
+  /// Wer die Familie gegründet hat (darf Medaillen löschen).
+  Future<String?> familyCreator(String code);
+
+  /// Setzt den Medaillen-Zähler einer Person auf 0.
+  Future<void> resetSolved(String code, String uid);
   Future<void> deleteItem(String code, String id);
   Future<void> subscribePush(String code);
   Future<void> unsubscribePush(String code);
@@ -92,7 +101,10 @@ class FirebaseBackend implements Backend {
 
   @override
   Future<void> saveMember(String code, Member me) =>
-      _fam(code).collection('members').doc(me.uid).set({...me.toMap(), 'seen': FieldValue.serverTimestamp()});
+      _fam(code)
+          .collection('members')
+          .doc(me.uid)
+          .set({...me.toMap(), 'seen': FieldValue.serverTimestamp()}, SetOptions(merge: true));
 
   @override
   Future<void> removeMember(String code, String uid) => _fam(code).collection('members').doc(uid).delete();
@@ -123,16 +135,31 @@ class FirebaseBackend implements Backend {
       });
 
   @override
-  Future<void> setDone(String code, String id, bool done, Member by) =>
-      _fam(code).collection('items').doc(id).update(done
-          ? {
-              'done': true,
-              'doneBy': by.uid,
-              'doneByName': by.name,
-              'doneColor': by.color,
-              'doneAt': FieldValue.serverTimestamp(),
-            }
-          : {'done': false, 'doneBy': null, 'doneByName': null, 'doneColor': null, 'doneAt': null});
+  Future<void> setDone(String code, String id, bool done, Member by, {String? countFor}) async {
+    await _fam(code).collection('items').doc(id).update(done
+        ? {
+            'done': true,
+            'doneBy': by.uid,
+            'doneByName': by.name,
+            'doneColor': by.color,
+            'doneAt': FieldValue.serverTimestamp(),
+          }
+        : {'done': false, 'doneBy': null, 'doneByName': null, 'doneColor': null, 'doneAt': null});
+    if (countFor == null) return;
+    // Getrennt vom Haken: Fehlt die neue Firebase-Regel noch, funktioniert das Abhaken trotzdem.
+    try {
+      await _fam(code).collection('members').doc(countFor).update({'solved': FieldValue.increment(done ? 1 : -1)});
+    } catch (e) {
+      debugPrint('Medaillen-Zähler: $e');
+    }
+  }
+
+  @override
+  Future<String?> familyCreator(String code) async => (await _fam(code).get()).data()?['createdBy'] as String?;
+
+  @override
+  Future<void> resetSolved(String code, String uid) =>
+      _fam(code).collection('members').doc(uid).update({'solved': 0});
 
   @override
   Future<void> deleteItem(String code, String id) => _fam(code).collection('items').doc(id).delete();
@@ -147,7 +174,7 @@ class FirebaseBackend implements Backend {
 /// Speicher-Ersatz ohne Netz: für Tests und die Vorschau ohne Firebase-Konfiguration.
 class MemoryBackend implements Backend {
   final String uid;
-  final _families = <String>{};
+  final _families = <String, String>{};
   final _members = <String, Map<String, Member>>{};
   final _items = <String, Map<String, Item>>{};
   final _memberCtl = StreamController<String>.broadcast();
@@ -161,10 +188,24 @@ class MemoryBackend implements Backend {
   Future<String> signIn() async => uid;
 
   @override
-  Future<bool> familyExists(String code) async => _families.contains(code);
+  Future<bool> familyExists(String code) async => _families.containsKey(code);
 
   @override
-  Future<void> createFamily(String code, String uid) async => _families.add(code);
+  Future<void> createFamily(String code, String uid) async => _families[code] = uid;
+
+  @override
+  Future<String?> familyCreator(String code) async => _families[code];
+
+  @override
+  Future<void> resetSolved(String code, String uid) async => _count(code, uid, null);
+
+  /// Ändert den Zähler um [delta] (`null` = auf 0 setzen); wie in Firestore nur bei vorhandenem Mitglied.
+  void _count(String code, String uid, int? delta) {
+    final m = _members[code]?[uid];
+    if (m == null) return;
+    _members[code]![uid] = m.copyWith(solved: delta == null ? 0 : m.solved + delta);
+    _memberCtl.add(code);
+  }
 
   List<Member> _m(String code) => (_members[code] ?? {}).values.toList();
   List<Item> _i(String code) => (_items[code] ?? {}).values.toList();
@@ -190,7 +231,9 @@ class MemoryBackend implements Backend {
 
   @override
   Future<void> saveMember(String code, Member me) async {
-    (_members[code] ??= {})[me.uid] = me;
+    // Wie set(merge): Zähler bleibt erhalten.
+    final old = _members[code]?[me.uid];
+    (_members[code] ??= {})[me.uid] = me.copyWith(solved: old?.solved ?? me.solved);
     _memberCtl.add(code);
   }
 
@@ -259,9 +302,11 @@ class MemoryBackend implements Backend {
   }
 
   @override
-  Future<void> setDone(String code, String id, bool done, Member by) async {
+  Future<void> setDone(String code, String id, bool done, Member by, {String? countFor}) async {
     final o = _items[code]?[id];
-    if (o != null) put(code, _copy(o, done: done, by: by));
+    if (o == null) return;
+    put(code, _copy(o, done: done, by: by));
+    if (countFor != null) _count(code, countFor, done ? 1 : -1);
   }
 
   @override

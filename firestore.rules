@@ -14,6 +14,25 @@ service cloud.firestore {
       return signedIn() && exists(/databases/$(database)/documents/families/$(fid)/members/$(request.auth.uid));
     }
 
+    // Gründer der Familie (darf Medaillen löschen)
+    function isCreator(fid) {
+      return signedIn() && get(/databases/$(database)/documents/families/$(fid)).data.createdBy == request.auth.uid;
+    }
+
+    function validMember() {
+      return request.resource.data.name is string && request.resource.data.name.size() <= 20
+        && request.resource.data.color is int;
+    }
+
+    // Medaillen-Zähler: nur um 1 rauf/runter (Abhaken / Haken raus) oder vom Gründer auf 0
+    function solvedOk(fid) {
+      let before = resource.data.get('solved', 0);
+      let after = request.resource.data.get('solved', 0);
+      return after == before
+        || (after is int && (after == before + 1 || after == before - 1))
+        || (after == 0 && isCreator(fid));
+    }
+
     match /families/{fid} {
       // Nur gezielter Abruf mit bekanntem Code, keine Liste aller Familien
       allow get: if signedIn();
@@ -23,10 +42,14 @@ service cloud.firestore {
 
       match /members/{uid} {
         allow read: if signedIn();
-        allow create, update: if signedIn() && request.auth.uid == uid
+        allow create: if signedIn() && request.auth.uid == uid
           && exists(/databases/$(database)/documents/families/$(fid))
-          && request.resource.data.name is string && request.resource.data.name.size() <= 20
-          && request.resource.data.color is int;
+          && validMember() && request.resource.data.get('solved', 0) == 0;
+        // Eigene Angaben ändern; andere Mitglieder dürfen nur den Medaillen-Zähler ändern
+        allow update: if signedIn() && solvedOk(fid) && (
+          (request.auth.uid == uid && validMember())
+          || (isMember(fid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['solved']))
+        );
         allow delete: if isMember(fid);
       }
 

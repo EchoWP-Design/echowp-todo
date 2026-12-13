@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 import 'package:workmanager/workmanager.dart';
 
 import 'backend.dart';
@@ -82,6 +84,10 @@ abstract class DeviceServices {
   Future<void> startBackgroundSync();
   Future<void> stopBackgroundSync();
 
+  /// Fokus-Timer: Mitteilung mit Ton zum Zeitpunkt [at], auch wenn die App geschlossen ist.
+  Future<void> scheduleFocusEnd(DateTime at);
+  Future<void> cancelFocusEnd();
+
   /// Starts aus Widget oder Mitteilung: echowptodo://todo, echowptodo://shop, echowptodo://add/todo …
   Stream<Uri> launches();
 }
@@ -108,9 +114,18 @@ class NoDeviceServices implements DeviceServices {
   final launchCtl = StreamController<Uri>.broadcast();
   @override
   Stream<Uri> launches() => launchCtl.stream;
+
+  /// Geplantes Ende des Fokus-Timers (null = keins).
+  DateTime? focusAlarm;
+  @override
+  Future<void> scheduleFocusEnd(DateTime at) async => focusAlarm = at;
+  @override
+  Future<void> cancelFocusEnd() async => focusAlarm = null;
 }
 
 const _channelId = 'neue_eintraege';
+const _focusChannel = 'fokus_timer';
+const _focusNoteId = 800001;
 const _syncTask = 'echowp_todo_abgleich';
 
 class AndroidDeviceServices implements DeviceServices {
@@ -156,6 +171,15 @@ class AndroidDeviceServices implements DeviceServices {
           description: 'Neue ToDos und Einkaufswünsche der Familie',
           importance: Importance.high,
         ));
+    await _notes
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(const AndroidNotificationChannel(
+          _focusChannel,
+          'Fokus-Timer',
+          description: 'Meldet, wenn die Fokus-Zeit um ist',
+          importance: Importance.max,
+        ));
+    tzdata.initializeTimeZones();
     _ready = true;
   }
 
@@ -249,6 +273,44 @@ class AndroidDeviceServices implements DeviceServices {
       );
     } catch (e) {
       debugPrint('Hintergrund-Abgleich: $e');
+    }
+  }
+
+  @override
+  Future<void> scheduleFocusEnd(DateTime at) async {
+    try {
+      await init();
+      final android = _notes.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      final exact = await android?.canScheduleExactNotifications() ?? false;
+      await _notes.zonedSchedule(
+        id: _focusNoteId,
+        title: 'Fokus-Zeit ist um',
+        body: 'Stark durchgezogen! Zeit für eine Pause.',
+        payload: 'todo',
+        scheduledDate: tz.TZDateTime.from(at.toUtc(), tz.UTC),
+        androidScheduleMode: exact ? AndroidScheduleMode.exactAllowWhileIdle : AndroidScheduleMode.inexactAllowWhileIdle,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _focusChannel,
+            'Fokus-Timer',
+            importance: Importance.max,
+            priority: Priority.max,
+            category: AndroidNotificationCategory.alarm,
+            color: Color(0xFFFFD400),
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Fokus-Timer planen: $e');
+    }
+  }
+
+  @override
+  Future<void> cancelFocusEnd() async {
+    try {
+      await _notes.cancel(id: _focusNoteId);
+    } catch (e) {
+      debugPrint('Fokus-Timer abbrechen: $e');
     }
   }
 

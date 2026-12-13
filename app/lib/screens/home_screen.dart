@@ -5,11 +5,13 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
+import '../focus_timer.dart';
 import '../models.dart';
 import '../services.dart';
 import '../theme.dart';
 import '../updater.dart';
 import 'common.dart';
+import 'focus_screen.dart';
 import 'settings_screen.dart';
 import 'setup_screen.dart';
 
@@ -49,7 +51,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    context.read<AppState>().setForeground(s == AppLifecycleState.resumed);
+    final st = context.read<AppState>();
+    st.setForeground(s == AppLifecycleState.resumed);
+    if (s == AppLifecycleState.resumed) st.focus.resume();
   }
 
   void _onLaunch(Uri u) {
@@ -88,6 +92,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: Column(children: [
           EchoHeader(
             subtitle: st.me == null ? null : 'Hallo ${st.me!.name}',
+            subtitleTrailing: st.me == null ? null : MedalIcon(solved: st.me!.solved),
             actions: [
               IconButton(
                 key: const Key('einstellungen'),
@@ -336,6 +341,39 @@ class _MineFilter extends StatelessWidget {
 }
 
 /// Erster Reiter: alle ToDos auf einen Blick – „Heute“ und „Diese Woche“ untereinander, ohne Umschalten.
+/// Knopf „Fokus-Timer“ oben in der Übersicht; zeigt die Restzeit, solange der Timer läuft.
+class _FocusButton extends StatelessWidget {
+  const _FocusButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final f = context.watch<FocusTimer>();
+    final label = switch (f.phase) {
+      FocusPhase.running => 'Fokus-Timer · noch ${formatCountdown(f.remaining)}',
+      FocusPhase.paused => 'Fokus-Timer · pausiert bei ${formatCountdown(f.remaining)}',
+      FocusPhase.finished => 'Fokus-Timer · Zeit ist um!',
+      FocusPhase.idle => 'Fokus-Timer',
+    };
+    final active = f.phase != FocusPhase.idle;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: OutlinedButton.icon(
+        key: const Key('fokus_timer'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: active ? echoBlack : echoYellow,
+          backgroundColor: active ? echoYellow : null,
+          side: const BorderSide(color: echoYellow, width: 1.5),
+          minimumSize: const Size.fromHeight(44),
+          textStyle: const TextStyle(fontWeight: FontWeight.w900),
+        ),
+        icon: Icon(f.phase == FocusPhase.finished ? Icons.alarm_on : Icons.timer_outlined),
+        label: Text(label),
+        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FocusScreen())),
+      ),
+    );
+  }
+}
+
 class OverviewPage extends StatelessWidget {
   const OverviewPage({super.key});
 
@@ -384,6 +422,7 @@ class OverviewPage extends StatelessWidget {
     }
 
     return ListView(padding: const EdgeInsets.only(bottom: 96), children: [
+      const _FocusButton(),
       if (st.members.length > 1) const _MineFilter(),
       section('heute', Icons.today, 'Heute', shortDay(dayKey(now)), day,
           st.onlyMine ? 'Heute nichts für dich. Herrlich!' : 'Nichts zu tun. Herrlich!'),
@@ -506,7 +545,7 @@ class ItemTile extends StatelessWidget {
             Container(width: 6, color: i.done ? color.withValues(alpha: 0.35) : color),
             Expanded(
               child: InkWell(
-                onTap: () => st.toggle(i),
+                onTap: () => _toggle(context, st, i),
                 onLongPress: () => _editDialog(context, st, i),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(4, 8, 12, 8),
@@ -517,7 +556,7 @@ class ItemTile extends StatelessWidget {
                       activeColor: solverColor == null ? echoYellow : Color(solverColor),
                       checkColor: echoBlack,
                       side: BorderSide(color: color, width: 2),
-                      onChanged: (_) => st.toggle(i),
+                      onChanged: (_) => _toggle(context, st, i),
                     ),
                     const SizedBox(width: 4),
                     Expanded(
@@ -575,6 +614,7 @@ class ItemTile extends StatelessWidget {
                           TextSpan(children: [
                             const TextSpan(text: 'erstellt von '),
                             TextSpan(text: creator, style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+                            ..._medal(st.memberById(i.createdBy)),
                             TextSpan(text: ' · ${shortTime(i.createdAt)}'),
                           ]),
                           style: const TextStyle(color: echoMuted, fontSize: 12),
@@ -587,6 +627,7 @@ class ItemTile extends StatelessWidget {
                                   text: solver,
                                   style: TextStyle(
                                       color: Color(solverColor ?? 0xFF9A9A9A), fontWeight: FontWeight.w700)),
+                              if (i.doneBy != null) ..._medal(st.memberById(i.doneBy!)),
                               TextSpan(text: ' · ${shortTime(i.doneAt)}'),
                             ]),
                             style: const TextStyle(color: echoMuted, fontSize: 12),
@@ -601,6 +642,19 @@ class ItemTile extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// Medaille hinter einem Namen im Fließtext.
+  List<InlineSpan> _medal(Member? m) => (m == null || medalFor(m.solved) == null)
+      ? const []
+      : [
+          const TextSpan(text: ' '),
+          WidgetSpan(alignment: PlaceholderAlignment.middle, child: MedalIcon(solved: m.solved, size: 14)),
+        ];
+
+  Future<void> _toggle(BuildContext context, AppState st, Item i) async {
+    final medal = await st.toggle(i);
+    if (medal != null && context.mounted) showMedalSnack(context, medal);
   }
 
   Future<void> _editDialog(BuildContext context, AppState st, Item i) async {

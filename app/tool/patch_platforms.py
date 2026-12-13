@@ -36,9 +36,28 @@ def manifest(t: str) -> str:
     t = re.sub(r'android:label="[^"]*"', 'android:label="EchoWP ToDo"', t, count=1)
     if "android:allowBackup" not in t:
         t = t.replace("<application", '<application\n        android:allowBackup="false"\n        android:fullBackupContent="false"', 1)
-    for perm in ("INTERNET", "POST_NOTIFICATIONS"):
+    for perm in ("INTERNET", "POST_NOTIFICATIONS", "VIBRATE", "RECEIVE_BOOT_COMPLETED", "USE_EXACT_ALARM"):
         if f"android.permission.{perm}" not in t:
             t = t.replace("<application", f'<uses-permission android:name="android.permission.{perm}"/>\n    <application', 1)
+    # Fokus-Timer: pünktliche Mitteilung (Android 12; ab 13 gilt USE_EXACT_ALARM)
+    if "SCHEDULE_EXACT_ALARM" not in t:
+        t = t.replace("<application", '<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" '
+                      'android:maxSdkVersion="32"/>\n    <application', 1)
+    # Geplante Mitteilungen von flutter_local_notifications (auch nach Neustart des Handys)
+    if "ScheduledNotificationReceiver" not in t:
+        t = t.replace("</application>", (
+            '    <receiver android:exported="false" '
+            'android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>\n'
+            '        <receiver android:exported="false" '
+            'android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">\n'
+            "            <intent-filter>\n"
+            '                <action android:name="android.intent.action.BOOT_COMPLETED"/>\n'
+            '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>\n'
+            '                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>\n'
+            '                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>\n'
+            "            </intent-filter>\n"
+            "        </receiver>\n"
+            "    </application>"), 1)
     # Widget-Klick öffnet die App (home_widget)
     if "home_widget.action.LAUNCH" not in t:
         t = t.replace("</activity>", (

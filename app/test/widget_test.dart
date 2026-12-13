@@ -1,5 +1,6 @@
 import 'package:echowp_todo/app_state.dart';
 import 'package:echowp_todo/backend.dart';
+import 'package:echowp_todo/focus_timer.dart';
 import 'package:echowp_todo/main.dart';
 import 'package:echowp_todo/models.dart';
 import 'package:echowp_todo/services.dart';
@@ -289,5 +290,176 @@ void main() {
     await t.tap(find.byKey(const Key('hinzufuegen')));
     await t.pumpAndSettle();
     expect(st.items.single.text, 'Mathe lernen');
+  });
+
+  testWidgets('Medaillen-Zähler: abhaken +1, Haken raus −1, Einkauf zählt nicht', (t) async {
+    final (st, backend, _) = await makeState(joined: true);
+    final c = st.code!;
+    await backend.saveMember(c, const Member(uid: 'anna', name: 'Anna', color: 0xFF4DA3FF));
+    await st.add(ListKind.todo, 'Müll raus');
+    await st.add(ListKind.shop, 'Milch');
+    await t.pump();
+    Item item(String text) => st.items.firstWhere((i) => i.text == text);
+
+    await st.toggle(item('Müll raus'));
+    await t.pump();
+    expect(st.me!.solved, 1);
+    await st.toggle(item('Müll raus'));
+    await t.pump();
+    expect(st.me!.solved, 0, reason: 'Abhaken und wieder rausnehmen zählt nicht');
+
+    await st.toggle(item('Milch'));
+    await t.pump();
+    expect(st.me!.solved, 0);
+
+    // Anna hat abgehakt, ich nehme den Haken raus → Annas Zähler sinkt
+    await st.toggle(item('Müll raus')); // ich: 1
+    await t.pump();
+    await st.toggle(item('Müll raus')); // wieder raus: 0
+    backend.put(
+        c,
+        Item(
+          id: 'a1',
+          list: ListKind.todo,
+          text: 'Katze füttern',
+          createdBy: 'anna',
+          createdByName: 'Anna',
+          createdColor: 0xFF4DA3FF,
+          createdAt: DateTime.now(),
+          done: true,
+          doneBy: 'anna',
+          doneByName: 'Anna',
+          doneColor: 0xFF4DA3FF,
+        ));
+    await backend.setDone(c, 'a1', true, st.memberById('anna')!, countFor: 'anna'); // Annas Punkt
+    await t.pump();
+    expect(st.memberById('anna')!.solved, 1);
+    await st.toggle(item('Katze füttern'));
+    await t.pump();
+    expect(st.memberById('anna')!.solved, 0);
+    expect(st.me!.solved, 0);
+  });
+
+  testWidgets('Bronze nach 5 ToDos: Glückwunsch und Medaille hinter dem Namen', (t) async {
+    phone(t);
+    final (st, _, _) = await makeState(joined: true);
+    for (var n = 1; n <= 5; n++) {
+      await st.add(ListKind.todo, 'Aufgabe $n');
+    }
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    for (final i in st.items.where((i) => i.text != 'Aufgabe 5').toList()) {
+      expect(await st.toggle(i), isNull);
+    }
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('medaille_bronze')), findsNothing);
+    final last = st.items.firstWhere((i) => i.text == 'Aufgabe 5');
+    await t.tap(find.byKey(Key('haken_${last.id}')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Glückwunsch! Neue Medaille: Bronze'), findsOneWidget);
+    expect(st.me!.solved, 5);
+    // im Kopf („Hallo Jan“) und hinter „gelöst von Jan“
+    expect(find.byKey(const ValueKey('medaille_bronze')), findsWidgets);
+  });
+
+  testWidgets('Nur der Gründer kann Medaillen löschen', (t) async {
+    phone(t);
+    final (st, backend, _) = await makeState(joined: true);
+    final c = st.code!;
+    await backend.saveMember(c, const Member(uid: 'anna', name: 'Anna', color: 0xFF4DA3FF));
+    backend.put(c, fremd('x', ListKind.todo, 'Holz nachlegen'));
+    for (var n = 0; n < 12; n++) {
+      await backend.setDone(c, 'x', true, const Member(uid: 'anna', name: 'Anna', color: 0xFF4DA3FF), countFor: 'anna');
+    }
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(st.isCreator, isTrue);
+    final annaCount = st.memberById('anna')!.solved;
+    expect(annaCount, 12);
+    await t.tap(find.byKey(const Key('einstellungen')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('medaille_silber')), findsOneWidget);
+    expect(find.text('$annaCount ToDos erledigt · noch ${20 - annaCount} bis Gold'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('medaillen_loeschen_anna')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('bestaetigen')));
+    await t.pumpAndSettle();
+    expect(st.memberById('anna')!.solved, 0);
+    expect(find.byKey(const ValueKey('medaillen_loeschen_anna')), findsNothing);
+
+    // Wer nicht gegründet hat, sieht keinen Löschknopf
+    final (st2, backend2, _) = await makeState();
+    await backend2.createFamily('ABCDEFGHJK', 'anna');
+    await backend2.saveMember('ABCDEFGHJK', const Member(uid: 'anna', name: 'Anna', color: 0xFF4DA3FF, solved: 7));
+    await st2.joinFamily('ABCDEFGHJK', 'Tom', personColors[4]);
+    await t.pump();
+    expect(st2.isCreator, isFalse);
+    expect(st2.memberById('anna')!.solved, 7);
+    await st2.resetMedals('anna');
+    expect(st2.memberById('anna')!.solved, 7);
+  });
+
+  test('Fokus-Timer: Start, Pause, Weiter, Ende, Zurücksetzen', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final device = NoDeviceServices();
+    var now = DateTime(2026, 12, 13, 15);
+    final f = FocusTimer(prefs: prefs, device: device, clock: () => now);
+    expect(f.phase, FocusPhase.idle);
+    expect(formatCountdown(f.remaining), '30:00');
+    await f.setMinutes(45);
+    expect(formatCountdown(f.remaining), '45:00');
+    await f.start();
+    expect(f.phase, FocusPhase.running);
+    expect(device.focusAlarm, DateTime(2026, 12, 13, 15, 45));
+    await f.setMinutes(60);
+    expect(f.minutes, 45, reason: 'Während der Timer läuft, bleibt die Zeit');
+    now = now.add(const Duration(minutes: 10, seconds: 30));
+    expect(formatCountdown(f.remaining), '34:30');
+    await f.pause();
+    expect(f.phase, FocusPhase.paused);
+    expect(device.focusAlarm, isNull);
+    now = now.add(const Duration(minutes: 5));
+    expect(formatCountdown(f.remaining), '34:30');
+    await f.start();
+    expect(device.focusAlarm, now.add(const Duration(minutes: 34, seconds: 30)));
+    // App war zu: neuer Timer-Zustand nach Ablauf
+    now = now.add(const Duration(minutes: 40));
+    final f2 = FocusTimer(prefs: prefs, device: device, clock: () => now);
+    f2.resume();
+    expect(f2.phase, FocusPhase.finished);
+    expect(f2.remaining, Duration.zero);
+    await f2.reset();
+    expect(f2.phase, FocusPhase.idle);
+    expect(device.focusAlarm, isNull);
+    expect(formatCountdown(f2.remaining), '45:00');
+    f.dispose();
+    f2.dispose();
+  });
+
+  testWidgets('Fokus-Timer-Knopf in der Übersicht: 60 Minuten wählen und starten', (t) async {
+    phone(t);
+    final (st, _, device) = await makeState(joined: true);
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(find.text('Fokus-Timer'), findsOneWidget);
+    await t.tap(find.byKey(const Key('fokus_timer')));
+    await t.pumpAndSettle();
+    expect(find.text('30:00 min'), findsOneWidget);
+    expect(find.text('45:00 min'), findsOneWidget);
+    await t.tap(find.text('60:00 min'));
+    await t.pump();
+    expect(find.text('60:00'), findsOneWidget);
+    await t.tap(find.byKey(const Key('fokus_start')));
+    await t.pump();
+    expect(device.focusAlarm, isNotNull);
+    expect(find.byKey(const Key('fokus_pause')), findsOneWidget);
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Fokus-Timer · noch'), findsOneWidget);
+    await st.focus.reset();
+    await t.pump();
+    expect(find.text('Fokus-Timer'), findsOneWidget);
+    expect(device.focusAlarm, isNull);
   });
 }

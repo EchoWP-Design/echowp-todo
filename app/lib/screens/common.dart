@@ -7,8 +7,9 @@ import '../theme.dart';
 /// Kopfzeile mit Wortmarke „Echo“ + gelbem Produktblock „ToDo“.
 class EchoHeader extends StatelessWidget {
   final String? subtitle;
+  final Widget? subtitleTrailing;
   final List<Widget> actions;
-  const EchoHeader({super.key, this.subtitle, this.actions = const []});
+  const EchoHeader({super.key, this.subtitle, this.subtitleTrailing, this.actions = const []});
 
   @override
   Widget build(BuildContext context) {
@@ -32,9 +33,14 @@ class EchoHeader extends StatelessWidget {
             ),
             if (subtitle != null) ...[
               const SizedBox(height: 2),
-              Text(subtitle!,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: echoMuted, fontSize: 14, fontWeight: FontWeight.w700)),
+              Row(children: [
+                Flexible(
+                  child: Text(subtitle!,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: echoMuted, fontSize: 14, fontWeight: FontWeight.w700)),
+                ),
+                if (subtitleTrailing != null) ...[const SizedBox(width: 4), subtitleTrailing!],
+              ]),
             ],
           ]),
         ),
@@ -83,11 +89,12 @@ class ColorPicker extends StatelessWidget {
   }
 }
 
-/// Kleiner farbiger Punkt mit Name.
+/// Kleiner farbiger Punkt mit Name (und Medaille dahinter).
 class PersonTag extends StatelessWidget {
   final String name;
   final int color;
-  const PersonTag({super.key, required this.name, required this.color});
+  final int solved;
+  const PersonTag({super.key, required this.name, required this.color, this.solved = 0});
 
   @override
   Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
@@ -98,7 +105,38 @@ class PersonTag extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: Color(color), fontWeight: FontWeight.w700)),
         ),
+        if (medalFor(solved) != null) ...[const SizedBox(width: 4), MedalIcon(solved: solved)],
       ]);
+}
+
+/// Medaille hinter dem Namen: Farbe je Stufe (Bronze, Silber, Gold, Platin, Diamant).
+/// Unter 5 erledigten ToDos wird nichts angezeigt.
+class MedalIcon extends StatelessWidget {
+  final int solved;
+  final double size;
+  const MedalIcon({super.key, required this.solved, this.size = 18});
+
+  @override
+  Widget build(BuildContext context) {
+    final m = medalFor(solved);
+    if (m == null) return const SizedBox.shrink();
+    return Tooltip(
+      message: '${m.label} · $solved erledigt',
+      child: Icon(m == Medal.diamant ? Icons.diamond : Icons.military_tech,
+          key: ValueKey('medaille_${m.name}'), color: Color(m.color), size: size, semanticLabel: 'Medaille ${m.label}'),
+    );
+  }
+}
+
+/// Glückwunsch zur neuen Medaille.
+void showMedalSnack(BuildContext context, Medal m) {
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    content: Row(children: [
+      Icon(m == Medal.diamant ? Icons.diamond : Icons.military_tech, color: Color(m.color), size: 28),
+      const SizedBox(width: 10),
+      Expanded(child: Text('Glückwunsch! Neue Medaille: ${m.label} (${m.needed} ToDos erledigt)')),
+    ]),
+  ));
 }
 
 /// Familiencode anzeigen, kopieren oder teilen (WhatsApp, SMS …).
