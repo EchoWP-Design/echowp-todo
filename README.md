@@ -14,6 +14,7 @@ Gemeinsame **ToDo-Liste** und **Einkaufsliste** für die ganze Familie – auf a
 |---|---|
 | Zwei Reiter | ToDo und Einkaufsliste |
 | Farben | Jede Person hat eine eigene Farbe (Balken links am Eintrag, Punkt im Widget) |
+| Zuständig | ToDos an eine Person geben („für Anna“), Filter „Für mich“ |
 | Wer war's? | „erstellt von …“ und beim Abhaken „gelöst von …“ / „gekauft von …“ |
 | Push | Mitteilung bei neuem ToDo oder Einkaufswunsch (nicht bei eigenen Einträgen) |
 | Plakette | Zahl am Reiter für neue Einträge, „NEU“-Markierung in der Liste |
