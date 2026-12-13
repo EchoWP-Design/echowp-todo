@@ -24,7 +24,7 @@ abstract class Backend {
   Future<List<Item>> itemsOnce(String code);
   Future<void> addItem(String code, Item draft);
   Future<void> editItem(String code, String id, String text);
-  Future<void> assign(String code, String id, Member? to);
+  Future<void> assign(String code, String id, List<Member> to);
   Future<void> setDone(String code, String id, bool done, Member by);
   Future<void> deleteItem(String code, String id);
   Future<void> subscribePush(String code);
@@ -115,8 +115,12 @@ class FirebaseBackend implements Backend {
       _fam(code).collection('items').doc(id).update({'text': text});
 
   @override
-  Future<void> assign(String code, String id, Member? to) => _fam(code).collection('items').doc(id).update(
-      {'assignedTo': to?.uid, 'assignedName': to?.name, 'assignedColor': to?.color});
+  Future<void> assign(String code, String id, List<Member> to) => _fam(code).collection('items').doc(id).update({
+        'assignees': assigneesToList(to),
+        'assignedTo': FieldValue.delete(),
+        'assignedName': FieldValue.delete(),
+        'assignedColor': FieldValue.delete(),
+      });
 
   @override
   Future<void> setDone(String code, String id, bool done, Member by) =>
@@ -219,14 +223,12 @@ class MemoryBackend implements Backend {
         createdByName: d.createdByName,
         createdColor: d.createdColor,
         createdAt: DateTime.now(),
-        assignedTo: d.assignedTo,
-        assignedName: d.assignedName,
-        assignedColor: d.assignedColor,
+        assignees: d.assignees,
         scope: d.scope,
         period: d.period,
       ));
 
-  Item _copy(Item o, {String? text, bool? done, Member? by, bool reassign = false, Member? to}) => Item(
+  Item _copy(Item o, {String? text, bool? done, Member? by, List<Member>? to}) => Item(
         id: o.id,
         list: o.list,
         text: text ?? o.text,
@@ -239,17 +241,15 @@ class MemoryBackend implements Backend {
         doneByName: done == null ? o.doneByName : (done ? by?.name : null),
         doneColor: done == null ? o.doneColor : (done ? by?.color : null),
         doneAt: done == null ? o.doneAt : (done ? DateTime.now() : null),
-        assignedTo: reassign ? to?.uid : o.assignedTo,
-        assignedName: reassign ? to?.name : o.assignedName,
-        assignedColor: reassign ? to?.color : o.assignedColor,
+        assignees: to ?? o.assignees,
         scope: o.scope,
         period: o.period,
       );
 
   @override
-  Future<void> assign(String code, String id, Member? to) async {
+  Future<void> assign(String code, String id, List<Member> to) async {
     final o = _items[code]?[id];
-    if (o != null) put(code, _copy(o, reassign: true, to: to));
+    if (o != null) put(code, _copy(o, to: to));
   }
 
   @override

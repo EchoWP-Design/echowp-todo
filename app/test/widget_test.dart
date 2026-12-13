@@ -99,7 +99,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Müll rausbringen'), findsOneWidget);
     expect(find.textContaining('erstellt von', findRichText: true), findsOneWidget);
-    expect(find.text('1 offen'), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('anzahl_heute'))).data, '1');
     final id = st.items.single.id;
     await t.tap(find.byKey(Key('haken_$id')));
     await t.pumpAndSettle();
@@ -168,28 +168,33 @@ void main() {
     expect(await backend.membersOnce(code), isEmpty);
   });
 
-  testWidgets('ToDo einem Familienmitglied geben, Filter „Für mich“', (t) async {
+  testWidgets('ToDo an mehrere Familienmitglieder geben, Filter „Für mich“', (t) async {
     phone(t);
     final (st, backend, _) = await makeState(joined: true);
     await backend.saveMember(st.code!, Member(uid: 'anna', name: 'Anna', color: personColors[5]));
+    await backend.saveMember(st.code!, Member(uid: 'ben', name: 'Ben', color: personColors[6]));
     await t.pumpWidget(EchoTodoApp(state: st));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('neu')));
     await t.pumpAndSettle();
     await t.enterText(find.byKey(const Key('eingabe')), 'Zimmer aufräumen');
     await t.tap(find.byKey(const Key('fuer_anna')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('fuer_ben')));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('hinzufuegen')));
     await t.pumpAndSettle();
-    expect(st.items.single.assignedTo, 'anna');
-    expect(find.text('für Anna'), findsOneWidget);
+    expect(st.items.single.assignees.map((m) => m.uid).toSet(), {'anna', 'ben'});
+    expect(find.text('Anna'), findsOneWidget);
+    expect(find.text('Ben'), findsOneWidget);
 
     backend.put(st.code!, Item(
       id: 'x1', list: ListKind.todo, text: 'Müll raus', createdBy: 'anna', createdByName: 'Anna',
-      createdColor: personColors[5], createdAt: DateTime.now(), assignedTo: 'ich', assignedName: 'Jan',
+      createdColor: personColors[5], createdAt: DateTime.now(),
+      assignees: [Member(uid: 'ich', name: 'Jan', color: personColors[2])],
       scope: TodoScope.day, period: dayKey(DateTime.now())));
     await t.pumpAndSettle();
-    expect(find.text('für dich'), findsOneWidget);
+    expect(find.text('dich'), findsOneWidget);
 
     await t.tap(find.byKey(const Key('filter_mich')));
     await t.pumpAndSettle();
@@ -202,42 +207,49 @@ void main() {
     await t.tap(find.byKey(const Key('fuer_alle')));
     await t.tap(find.byKey(const Key('aendern_speichern')));
     await t.pumpAndSettle();
-    expect(st.items.firstWhere((i) => i.id == 'x1').assignedTo, isNull);
+    expect(st.items.firstWhere((i) => i.id == 'x1').assignees, isEmpty);
   });
 
-  testWidgets('Tages- und Wochen-ToDos, Warnzeichen ab Freitag, Erinnerung am Samstag', (t) async {
+  testWidgets('Übersicht: Heute und Woche untereinander, Warnzeichen ab Freitag, Erinnerung am Samstag', (t) async {
     phone(t);
     final (st, backend, device) = await makeState(joined: true);
     var now = DateTime(2026, 12, 9, 9); // Mittwoch, KW 50
     st.clock = () => now;
     await t.pumpWidget(EchoTodoApp(state: st));
     await t.pumpAndSettle();
-    expect(find.text('Heute (0)'), findsOneWidget);
-    expect(find.text('KW 50 (0)'), findsOneWidget);
+    expect(find.text('Heute'), findsOneWidget);
+    expect(find.text('Diese Woche'), findsOneWidget);
+    expect(find.text('KW 50 · bis So. 13.12.'), findsOneWidget);
 
-    // Wochen-ToDo anlegen
-    await t.tap(find.byKey(const Key('neu')));
-    await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('eingabe')), 'Auto waschen');
-    await t.tap(find.byKey(const Key('neu_woche')));
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('hinzufuegen')));
-    await t.pumpAndSettle();
-    final id = st.items.single.id;
-    expect(st.items.single.scope, TodoScope.week);
-    expect(st.items.single.period, '2026-W50');
-    expect(find.text('Auto waschen'), findsNothing, reason: 'Reiter Heute ist offen');
-    await t.tap(find.text('KW 50 (1)'));
-    await t.pumpAndSettle();
+    Future<void> add(String text, {bool week = false}) async {
+      await t.tap(find.byKey(const Key('neu')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('eingabe')), text);
+      if (week) await t.tap(find.byKey(const Key('neu_woche')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('hinzufuegen')));
+      await t.pumpAndSettle();
+    }
+
+    await add('Spülmaschine');
+    await add('Auto waschen', week: true);
+    final id = st.items.firstWhere((i) => i.text == 'Auto waschen').id;
+    expect(st.items.firstWhere((i) => i.id == id).period, '2026-W50');
+    // beide gleichzeitig sichtbar, kein Umschalten
+    expect(find.text('Spülmaschine'), findsOneWidget);
     expect(find.text('Auto waschen'), findsOneWidget);
+    Text count(String k) => t.widget<Text>(find.byKey(Key('anzahl_$k')));
+    expect(count('heute').data, '1');
+    expect(count('woche').data, '1');
     expect(find.byKey(Key('warnung_$id')), findsNothing);
 
-    // Freitag: rotes Warnzeichen
+    // Freitag: rotes Warnzeichen; Tages-ToDo von Mittwoch ist überfällig
     now = DateTime(2026, 12, 11, 8);
-    st.setTodoScope(TodoScope.week);
+    st.setOnlyMine(false);
     await t.pumpAndSettle();
     expect(find.byKey(Key('warnung_$id')), findsOneWidget);
     expect(find.text('Wochen-ToDo läuft übermorgen ab'), findsOneWidget);
+    expect(find.text('überfällig seit Mi. 09.12.'), findsOneWidget);
     expect(device.reminders, isEmpty);
 
     // Samstag 10 Uhr: Erinnerung (einmal)
@@ -248,11 +260,11 @@ void main() {
     await t.pumpAndSettle();
     expect(device.reminders.map((i) => i.id), [id]);
 
-    // Nächste Woche: überfällig, bleibt in der Wochenliste
+    // Nächste Woche: überfällig, bleibt sichtbar
     now = DateTime(2026, 12, 14, 9);
-    st.setTodoScope(TodoScope.week);
+    st.setOnlyMine(false);
     await t.pumpAndSettle();
-    expect(find.text('KW 51 (1)'), findsOneWidget);
+    expect(find.text('KW 51 · bis So. 20.12.'), findsOneWidget);
     expect(find.text('überfällig seit KW 50'), findsOneWidget);
   });
 }

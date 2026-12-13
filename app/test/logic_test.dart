@@ -123,12 +123,28 @@ void main() {
     expect(notificationTitle(ListKind.todo, 'Anna', forName: 'Ben'), 'Neues ToDo von Anna für Ben');
     expect(notificationTitle(ListKind.todo, 'Anna'), 'Neues ToDo von Anna');
     expect(notificationTitle(ListKind.shop, 'Anna'), 'Anna braucht etwas vom Einkauf');
+    // altes Format (1.1/1.2) mit einer Person
     final a = Item.fromMap('a', {'assignedTo': 'ben', 'assignedName': 'Ben', 'assignedColor': 5});
+    expect(a.assignees.single.name, 'Ben');
     expect(isForMe(a, 'ben'), isTrue);
     expect(isForMe(a, 'ich'), isFalse);
     expect(isForMe(it('b'), 'ich'), isTrue);
-    expect(a.toNewMap()['assignedTo'], 'ben');
-    expect(it('c').toNewMap().containsKey('assignedTo'), isFalse);
+    // neues Format mit mehreren Personen
+    final b = Item.fromMap('b', {
+      'list': 'todo',
+      'assignees': [
+        {'uid': 'ben', 'name': 'Ben', 'color': 1},
+        {'uid': 'lena', 'name': 'Lena', 'color': 2},
+      ]
+    });
+    expect(b.assignees.map((m) => m.name), ['Ben', 'Lena']);
+    expect(isForMe(b, 'lena'), isTrue);
+    expect(isAssignedTo(b, 'ich'), isFalse);
+    expect((b.toNewMap()['assignees'] as List).length, 2);
+    expect(it('c').toNewMap().containsKey('assignees'), isFalse);
+    expect(joinNames(['Anna']), 'Anna');
+    expect(joinNames(['Anna', 'Ben']), 'Anna und Ben');
+    expect(joinNames(['Anna', 'Ben', 'Lena']), 'Anna, Ben und Lena');
   });
 
   test('Kalenderwochen nach ISO 8601', () {
@@ -145,7 +161,8 @@ void main() {
   test('Fälligkeit und Samstags-Erinnerung', () {
     Item w(String id, {String? to, bool done = false, String period = '2026-W50'}) => Item(
         id: id, list: ListKind.todo, text: id, createdBy: 'a', createdByName: 'A', createdColor: 1,
-        done: done, scope: TodoScope.week, period: period, assignedTo: to);
+        done: done, scope: TodoScope.week, period: period,
+        assignees: to == null ? const [] : [Member(uid: to, name: to, color: 1)]);
     final d = Item(id: 'd', list: ListKind.todo, text: 'd', createdBy: 'a', createdByName: 'A', createdColor: 1,
         scope: TodoScope.day, period: '2026-12-10');
     expect(dueState(w('x'), DateTime(2026, 12, 10, 23)), DueState.ok); // Donnerstag

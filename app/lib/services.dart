@@ -58,7 +58,7 @@ String widgetJson(List<Item> items, ListKind list, {int max = 12, DateTime? now}
       .where((i) => !i.done)
       .take(max);
   String label(Item i) {
-    var t = i.assignedName == null ? i.text : '${i.text} → ${i.assignedName}';
+    var t = i.assignees.isEmpty ? i.text : '${i.text} → ${i.assignees.map((m) => m.name).join(', ')}';
     if (i.list == ListKind.todo && i.scope == TodoScope.week) t = '$t (Woche)';
     return dueState(i, n) == DueState.ok ? t : '⚠ $t';
   }
@@ -177,7 +177,8 @@ class AndroidDeviceServices implements DeviceServices {
       await _notes.show(
         id: i.id.hashCode & 0x7fffffff,
         title: notificationTitle(i.list, i.createdByName,
-            forMe: myUid != null && i.assignedTo == myUid, forName: i.assignedName),
+            forMe: myUid != null && isAssignedTo(i, myUid),
+            forName: i.assignees.isEmpty ? null : joinNames(i.assignees.map((m) => m.name).toList())),
         body: i.text,
         payload: i.list.id,
         notificationDetails: NotificationDetails(

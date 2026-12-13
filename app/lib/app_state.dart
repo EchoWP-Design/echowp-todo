@@ -248,18 +248,8 @@ class AppState extends ChangeNotifier {
 
   // ---------- Einträge ----------
 
-  /// ToDo-Bereich: Heute oder diese Woche.
-  TodoScope todoScope = TodoScope.day;
-
   /// Uhr (für Tests austauschbar).
   DateTime Function() clock = DateTime.now;
-
-  void setTodoScope(TodoScope s) {
-    todoScope = s;
-    notifyListeners();
-  }
-
-  int openCount(TodoScope s) => todosFor(items, s, clock()).where((i) => !i.done).length;
 
   /// ToDo-Filter „Für mich“ (mir zugewiesen oder für alle).
   bool onlyMine = false;
@@ -269,19 +259,22 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  List<Item> visibleItems(ListKind l) {
-    final all = l == ListKind.todo ? todosFor(items, todoScope, clock()) : listItems(l);
-    return (l == ListKind.todo && onlyMine && uid != null) ? all.where((i) => isForMe(i, uid!)).toList() : all;
+  /// Einkaufsliste bzw. ein ToDo-Bereich der Übersicht (mit Filter „Für mich“).
+  List<Item> visibleItems(ListKind l) => listItems(l);
+
+  List<Item> visibleTodos(TodoScope scope) {
+    final all = todosFor(items, scope, clock());
+    return (onlyMine && uid != null) ? all.where((i) => isForMe(i, uid!)).toList() : all;
   }
 
-  Future<void> assign(Item i, Member? to) async {
+  Future<void> assign(Item i, List<Member> to) async {
     final c = code;
     if (c == null) return;
     await backend.assign(c, i.id, to);
   }
 
-  Future<void> add(ListKind l, String text, {Member? assignee, TodoScope? scope}) async {
-    final sc = scope ?? todoScope;
+  Future<void> add(ListKind l, String text, {List<Member> assignees = const [], TodoScope scope = TodoScope.day}) async {
+    final sc = scope;
     final now = clock();
     final t = text.trim();
     final m = me, c = code;
@@ -295,9 +288,7 @@ class AppState extends ChangeNotifier {
           createdBy: m.uid,
           createdByName: m.name,
           createdColor: m.color,
-          assignedTo: l == ListKind.todo ? assignee?.uid : null,
-          assignedName: l == ListKind.todo ? assignee?.name : null,
-          assignedColor: l == ListKind.todo ? assignee?.color : null,
+          assignees: l == ListKind.todo ? assignees : const [],
           scope: sc,
           period: sc == TodoScope.day ? dayKey(now) : weekKey(now),
         ));

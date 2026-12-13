@@ -76,10 +76,8 @@ class Item {
   final TodoScope scope;
   final String? period;
 
-  /// Zuständige Person (nur ToDo); `null` = für alle.
-  final String? assignedTo;
-  final String? assignedName;
-  final int? assignedColor;
+  /// Zuständige Personen (nur ToDo); leer = für alle.
+  final List<Member> assignees;
 
   const Item({
     required this.id,
@@ -94,9 +92,7 @@ class Item {
     this.doneByName,
     this.doneColor,
     this.doneAt,
-    this.assignedTo,
-    this.assignedName,
-    this.assignedColor,
+    this.assignees = const [],
     this.scope = TodoScope.week,
     this.period,
   });
@@ -111,11 +107,7 @@ class Item {
         'done': false,
         if (list == ListKind.todo) 'scope': scope.id,
         if (list == ListKind.todo && period != null) 'period': period,
-        if (assignedTo != null) ...{
-          'assignedTo': assignedTo,
-          'assignedName': assignedName,
-          'assignedColor': assignedColor,
-        },
+        if (list == ListKind.todo && assignees.isNotEmpty) 'assignees': assigneesToList(assignees),
       };
 
   static Item fromMap(String id, Map<String, dynamic> m) => Item(
@@ -131,9 +123,7 @@ class Item {
         doneByName: m['doneByName'] as String?,
         doneColor: (m['doneColor'] as num?)?.toInt(),
         doneAt: asDate(m['doneAt']),
-        assignedTo: m['assignedTo'] as String?,
-        assignedName: m['assignedName'] as String?,
-        assignedColor: (m['assignedColor'] as num?)?.toInt(),
+        assignees: assigneesFromMap(m),
         scope: TodoScope.fromId(m['scope'] as String?),
         period: m['period'] as String?,
       );
@@ -232,7 +222,40 @@ String notificationTitle(ListKind list, String byName, {bool forMe = false, Stri
 }
 
 /// Filter „Für mich“: mir zugewiesen oder für alle.
-bool isForMe(Item i, String myUid) => i.assignedTo == null || i.assignedTo == myUid;
+bool isForMe(Item i, String myUid) => i.assignees.isEmpty || i.assignees.any((m) => m.uid == myUid);
+
+bool isAssignedTo(Item i, String myUid) => i.assignees.any((m) => m.uid == myUid);
+
+List<Map<String, dynamic>> assigneesToList(List<Member> ms) =>
+    [for (final m in ms) {'uid': m.uid, 'name': m.name, 'color': m.color}];
+
+/// Liest `assignees` (Liste) und alte Einträge mit einem einzelnen `assignedTo` (Version 1.1/1.2).
+List<Member> assigneesFromMap(Map<String, dynamic> m) {
+  final list = m['assignees'];
+  if (list is List) {
+    return [
+      for (final a in list)
+        if (a is Map && a['uid'] is String) Member.fromMap(a['uid'] as String, a.cast<String, dynamic>())
+    ];
+  }
+  final uid = m['assignedTo'];
+  if (uid is String) {
+    return [
+      Member(
+          uid: uid,
+          name: (m['assignedName'] as String?) ?? 'Unbekannt',
+          color: (m['assignedColor'] as num?)?.toInt() ?? personColors.first)
+    ];
+  }
+  return const [];
+}
+
+/// „Anna“, „Anna und Ben“, „Anna, Ben und Lena“.
+String joinNames(List<String> names) {
+  if (names.isEmpty) return '';
+  if (names.length == 1) return names.first;
+  return '${names.sublist(0, names.length - 1).join(', ')} und ${names.last}';
+}
 
 
 // ---------- Tage und Kalenderwochen (ISO 8601, Woche Mo–So) ----------
