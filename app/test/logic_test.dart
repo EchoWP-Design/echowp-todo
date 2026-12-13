@@ -1,3 +1,8 @@
+import 'package:echowp_todo/updater.dart';
+import 'package:echowp_todo/changelog.dart';
+import 'package:http/testing.dart';
+import 'package:http/http.dart' as http;
+import 'package:echowp_todo/products.dart';
 import 'dart:convert';
 import 'dart:math';
 
@@ -83,13 +88,17 @@ void main() {
 
   test('Widget-Inhalt: offene Einträge mit Farbe', () {
     final t = DateTime(2026, 1, 1);
-    final j = jsonDecode(widgetJson([
-      it('1', list: ListKind.shop, at: t, c: 0xFFFF0000),
-      it('2', list: ListKind.shop, at: t, done: true),
-      it('3', at: t),
-    ], ListKind.shop)) as List;
+    final j =
+        jsonDecode(
+              widgetJson([
+                it('1', list: ListKind.shop, at: t, c: 0xFFFF0000),
+                it('2', list: ListKind.shop, at: t, done: true),
+                it('3', at: t),
+              ], ListKind.shop),
+            )
+            as List;
     expect(j, [
-      {'t': 'T1', 'c': 0xFFFF0000}
+      {'t': 'T1', 'c': 0xFFFF0000},
     ]);
   });
 
@@ -135,7 +144,7 @@ void main() {
       'assignees': [
         {'uid': 'ben', 'name': 'Ben', 'color': 1},
         {'uid': 'lena', 'name': 'Lena', 'color': 2},
-      ]
+      ],
     });
     expect(b.assignees.map((m) => m.name), ['Ben', 'Lena']);
     expect(isForMe(b, 'lena'), isTrue);
@@ -160,11 +169,27 @@ void main() {
 
   test('Fälligkeit und Samstags-Erinnerung', () {
     Item w(String id, {String? to, bool done = false, String period = '2026-W50'}) => Item(
-        id: id, list: ListKind.todo, text: id, createdBy: 'a', createdByName: 'A', createdColor: 1,
-        done: done, scope: TodoScope.week, period: period,
-        assignees: to == null ? const [] : [Member(uid: to, name: to, color: 1)]);
-    final d = Item(id: 'd', list: ListKind.todo, text: 'd', createdBy: 'a', createdByName: 'A', createdColor: 1,
-        scope: TodoScope.day, period: '2026-12-10');
+      id: id,
+      list: ListKind.todo,
+      text: id,
+      createdBy: 'a',
+      createdByName: 'A',
+      createdColor: 1,
+      done: done,
+      scope: TodoScope.week,
+      period: period,
+      assignees: to == null ? const [] : [Member(uid: to, name: to, color: 1)],
+    );
+    final d = Item(
+      id: 'd',
+      list: ListKind.todo,
+      text: 'd',
+      createdBy: 'a',
+      createdByName: 'A',
+      createdColor: 1,
+      scope: TodoScope.day,
+      period: '2026-12-10',
+    );
     expect(dueState(w('x'), DateTime(2026, 12, 10, 23)), DueState.ok); // Donnerstag
     expect(dueState(w('x'), DateTime(2026, 12, 11)), DueState.warn); // Freitag 0:00
     expect(dueState(w('x'), DateTime(2026, 12, 14)), DueState.overdue);
@@ -183,8 +208,17 @@ void main() {
 
   test('Tages- und Wochenliste: aktueller Zeitraum plus offene ältere', () {
     Item x(String id, TodoScope sc, String p, {bool done = false}) => Item(
-        id: id, list: ListKind.todo, text: id, createdBy: 'a', createdByName: 'A', createdColor: 1,
-        createdAt: DateTime(2026, 12, 1), scope: sc, period: p, done: done);
+      id: id,
+      list: ListKind.todo,
+      text: id,
+      createdBy: 'a',
+      createdByName: 'A',
+      createdColor: 1,
+      createdAt: DateTime(2026, 12, 1),
+      scope: sc,
+      period: p,
+      done: done,
+    );
     final now = DateTime(2026, 12, 13, 12);
     final items = [
       x('heute', TodoScope.day, '2026-12-13'),
@@ -224,5 +258,56 @@ void main() {
     expect(Member.fromMap('a', {'name': 'Anna', 'color': 1, 'solved': -1}).solved, 0);
     expect(Member.fromMap('a', {'name': 'Anna', 'color': 1}).solved, 0);
     expect(Member.fromMap('a', {'name': 'Anna', 'color': 1, 'solved': 3}).toMap().containsKey('solved'), isFalse);
+  });
+
+  test('Barcode: Prüfung, Produktname aus Open Food Facts, Anzahl', () {
+    expect(isProductBarcode('4008400402222'), isTrue);
+    expect(isProductBarcode('40084004'), isTrue);
+    expect(isProductBarcode('12345'), isFalse);
+    expect(isProductBarcode('https://x.de'), isFalse);
+    expect(
+      productLabel({'product_name': 'H-Milch 3,5%', 'brands': 'Weihenstephan,Müller', 'quantity': '1 l'}),
+      'Weihenstephan H-Milch 3,5% 1 l',
+    );
+    expect(
+      productLabel({'product_name_de': 'Nutella', 'product_name': 'Nutella spread', 'brands': 'Ferrero'}),
+      'Ferrero Nutella',
+    );
+    expect(productLabel({'product_name': 'Ferrero Küsschen', 'brands': 'Ferrero'}), 'Ferrero Küsschen');
+    expect(productLabel({'brands': 'Ferrero'}), isNull);
+    expect(withQuantity(1, 'Milch'), 'Milch');
+    expect(withQuantity(3, ' Milch '), '3× Milch');
+  });
+
+  test('Produktsuche: erste Datenbank ohne Treffer, zweite kennt es; ohne Netz null', () async {
+    final asked = <String>[];
+    final lookup = ProductLookup(
+      client: MockClient((r) async {
+        asked.add(r.url.host);
+        expect(r.headers['User-Agent'], startsWith('EchoWP-ToDo/'));
+        if (r.url.host == 'world.openfoodfacts.org') return http.Response('{"status":0}', 404);
+        return http.Response(
+          jsonEncode({
+            'status': 1,
+            'product': {'product_name': 'Spülmittel', 'brands': 'Pril'},
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    expect(await lookup.name('4015000000000'), 'Pril Spülmittel');
+    expect(asked, ['world.openfoodfacts.org', 'world.openproductsfacts.org']);
+    final offline = ProductLookup(client: MockClient((r) async => throw Exception('kein Netz')));
+    expect(await offline.name('4015000000000'), isNull);
+    expect(await offline.name('abc'), isNull);
+  });
+
+  test('Neu in dieser Version: Eintrag passt zur Version, Auswahl je nach Lage', () {
+    expect(changelog.first.version, appVersion, reason: 'changelog.dart oben ergänzen');
+    expect(whatsNew(appVersion, appVersion, isUpdate: true), isEmpty);
+    expect(whatsNew('1.6.0', null, isUpdate: false).map((e) => e.version), ['1.6.0', '1.5.0', '1.4.0']);
+    expect(whatsNew('1.6.0', null, isUpdate: true).map((e) => e.version), ['1.6.0']);
+    expect(whatsNew('1.6.0', '1.4.0', isUpdate: true).map((e) => e.version), ['1.6.0', '1.5.0']);
   });
 }

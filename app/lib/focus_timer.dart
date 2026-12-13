@@ -25,8 +25,7 @@ class FocusTimer extends ChangeNotifier {
   /// Uhr (für Tests austauschbar).
   DateTime Function() clock;
 
-  FocusTimer({required this.prefs, required this.device, DateTime Function()? clock})
-      : clock = clock ?? DateTime.now;
+  FocusTimer({required this.prefs, required this.device, DateTime Function()? clock}) : clock = clock ?? DateTime.now;
 
   Timer? _tick;
 

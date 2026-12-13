@@ -57,11 +57,11 @@ class Member {
       Member(uid: uid, name: name ?? this.name, color: color ?? this.color, solved: solved ?? this.solved);
 
   static Member fromMap(String uid, Map<String, dynamic> m) => Member(
-        uid: uid,
-        name: (m['name'] as String?)?.trim().isNotEmpty == true ? (m['name'] as String).trim() : 'Unbekannt',
-        color: (m['color'] as num?)?.toInt() ?? personColors.first,
-        solved: max(0, (m['solved'] as num?)?.toInt() ?? 0),
-      );
+    uid: uid,
+    name: (m['name'] as String?)?.trim().isNotEmpty == true ? (m['name'] as String).trim() : 'Unbekannt',
+    color: (m['color'] as num?)?.toInt() ?? personColors.first,
+    solved: max(0, (m['solved'] as num?)?.toInt() ?? 0),
+  );
 }
 
 // ---------- Medaillen ----------
@@ -149,34 +149,34 @@ class Item {
 
   /// Felder für das Anlegen (Zeitstempel setzt das Backend).
   Map<String, dynamic> toNewMap() => {
-        'list': list.id,
-        'text': text,
-        'createdBy': createdBy,
-        'createdByName': createdByName,
-        'createdColor': createdColor,
-        'done': false,
-        if (list == ListKind.todo) 'scope': scope.id,
-        if (list == ListKind.todo && period != null) 'period': period,
-        if (list == ListKind.todo && assignees.isNotEmpty) 'assignees': assigneesToList(assignees),
-      };
+    'list': list.id,
+    'text': text,
+    'createdBy': createdBy,
+    'createdByName': createdByName,
+    'createdColor': createdColor,
+    'done': false,
+    if (list == ListKind.todo) 'scope': scope.id,
+    if (list == ListKind.todo && period != null) 'period': period,
+    if (list == ListKind.todo && assignees.isNotEmpty) 'assignees': assigneesToList(assignees),
+  };
 
   static Item fromMap(String id, Map<String, dynamic> m) => Item(
-        id: id,
-        list: ListKind.fromId(m['list'] as String?),
-        text: (m['text'] as String?) ?? '',
-        createdBy: (m['createdBy'] as String?) ?? '',
-        createdByName: (m['createdByName'] as String?) ?? 'Unbekannt',
-        createdColor: (m['createdColor'] as num?)?.toInt() ?? personColors.first,
-        createdAt: asDate(m['createdAt']),
-        done: m['done'] == true,
-        doneBy: m['doneBy'] as String?,
-        doneByName: m['doneByName'] as String?,
-        doneColor: (m['doneColor'] as num?)?.toInt(),
-        doneAt: asDate(m['doneAt']),
-        assignees: assigneesFromMap(m),
-        scope: TodoScope.fromId(m['scope'] as String?),
-        period: m['period'] as String?,
-      );
+    id: id,
+    list: ListKind.fromId(m['list'] as String?),
+    text: (m['text'] as String?) ?? '',
+    createdBy: (m['createdBy'] as String?) ?? '',
+    createdByName: (m['createdByName'] as String?) ?? 'Unbekannt',
+    createdColor: (m['createdColor'] as num?)?.toInt() ?? personColors.first,
+    createdAt: asDate(m['createdAt']),
+    done: m['done'] == true,
+    doneBy: m['doneBy'] as String?,
+    doneByName: m['doneByName'] as String?,
+    doneColor: (m['doneColor'] as num?)?.toInt(),
+    doneAt: asDate(m['doneAt']),
+    assignees: assigneesFromMap(m),
+    scope: TodoScope.fromId(m['scope'] as String?),
+    period: m['period'] as String?,
+  );
 
   /// Zeitraum; ältere Einträge ohne Angabe gehören zur Woche bzw. zum Tag ihres Anlegens.
   String get periodKey => period ?? (scope == TodoScope.day ? dayKey(createdOrNow) : weekKey(createdOrNow));
@@ -213,12 +213,10 @@ String newFamilyCode([Random? random]) {
 /// Eingabe säubern: Leerzeichen und Bindestriche raus, Großbuchstaben.
 String normalizeCode(String input) => input.toUpperCase().replaceAll(RegExp(r'[\s\-_.]'), '');
 
-bool isValidCode(String code) =>
-    code.length == codeLength && code.split('').every((c) => _codeAlphabet.contains(c));
+bool isValidCode(String code) => code.length == codeLength && code.split('').every((c) => _codeAlphabet.contains(c));
 
 /// Für die Anzeige: „ABCDE-FGHJK“.
-String prettyCode(String code) =>
-    code.length == codeLength ? '${code.substring(0, 5)}-${code.substring(5)}' : code;
+String prettyCode(String code) => code.length == codeLength ? '${code.substring(0, 5)}-${code.substring(5)}' : code;
 
 // ---------- Anzeige-Logik ----------
 
@@ -250,11 +248,10 @@ List<Item> sortedItems(Iterable<Item> items, ListKind list) {
 
 /// Zahl für die Plakette am Reiter: offene Einträge anderer, die nach [lastSeen] angelegt wurden.
 int newCount(Iterable<Item> items, ListKind list, String myUid, DateTime? lastSeen) => items
-    .where((i) =>
-        i.list == list &&
-        !i.done &&
-        i.createdBy != myUid &&
-        (lastSeen == null || i.createdOrNow.isAfter(lastSeen)))
+    .where(
+      (i) =>
+          i.list == list && !i.done && i.createdBy != myUid && (lastSeen == null || i.createdOrNow.isAfter(lastSeen)),
+    )
     .length;
 
 /// Erste freie Farbe (für Vorschlag beim Beitreten).
@@ -276,8 +273,9 @@ bool isForMe(Item i, String myUid) => i.assignees.isEmpty || i.assignees.any((m)
 
 bool isAssignedTo(Item i, String myUid) => i.assignees.any((m) => m.uid == myUid);
 
-List<Map<String, dynamic>> assigneesToList(List<Member> ms) =>
-    [for (final m in ms) {'uid': m.uid, 'name': m.name, 'color': m.color}];
+List<Map<String, dynamic>> assigneesToList(List<Member> ms) => [
+  for (final m in ms) {'uid': m.uid, 'name': m.name, 'color': m.color},
+];
 
 /// Liest `assignees` (Liste) und alte Einträge mit einem einzelnen `assignedTo` (Version 1.1/1.2).
 List<Member> assigneesFromMap(Map<String, dynamic> m) {
@@ -285,16 +283,17 @@ List<Member> assigneesFromMap(Map<String, dynamic> m) {
   if (list is List) {
     return [
       for (final a in list)
-        if (a is Map && a['uid'] is String) Member.fromMap(a['uid'] as String, a.cast<String, dynamic>())
+        if (a is Map && a['uid'] is String) Member.fromMap(a['uid'] as String, a.cast<String, dynamic>()),
     ];
   }
   final uid = m['assignedTo'];
   if (uid is String) {
     return [
       Member(
-          uid: uid,
-          name: (m['assignedName'] as String?) ?? 'Unbekannt',
-          color: (m['assignedColor'] as num?)?.toInt() ?? personColors.first)
+        uid: uid,
+        name: (m['assignedName'] as String?) ?? 'Unbekannt',
+        color: (m['assignedColor'] as num?)?.toInt() ?? personColors.first,
+      ),
     ];
   }
   return const [];
@@ -306,7 +305,6 @@ String joinNames(List<String> names) {
   if (names.length == 1) return names.first;
   return '${names.sublist(0, names.length - 1).join(', ')} und ${names.last}';
 }
-
 
 // ---------- Tage und Kalenderwochen (ISO 8601, Woche Mo–So) ----------
 
@@ -385,12 +383,14 @@ List<Item> weekReminders(Iterable<Item> items, String myUid, DateTime now) {
   if (now.weekday != DateTime.saturday || now.hour < reminderHour) return const [];
   final wk = weekKey(now);
   return items
-      .where((i) =>
-          i.list == ListKind.todo &&
-          i.scope == TodoScope.week &&
-          !i.done &&
-          i.periodKey.compareTo(wk) <= 0 &&
-          isForMe(i, myUid))
+      .where(
+        (i) =>
+            i.list == ListKind.todo &&
+            i.scope == TodoScope.week &&
+            !i.done &&
+            i.periodKey.compareTo(wk) <= 0 &&
+            isForMe(i, myUid),
+      )
       .toList();
 }
 

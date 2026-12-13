@@ -26,6 +26,7 @@ abstract class Backend {
   Future<void> addItem(String code, Item draft);
   Future<void> editItem(String code, String id, String text);
   Future<void> assign(String code, String id, List<Member> to);
+
   /// Hakt ab oder nimmt den Haken raus. [countFor]: Person, deren Medaillen-Zähler sich
   /// dabei um +1 (abhaken) bzw. −1 (Haken raus) ändert; `null` = kein Zähler.
   Future<void> setDone(String code, String id, bool done, Member by, {String? countFor});
@@ -36,6 +37,10 @@ abstract class Backend {
   /// Setzt den Medaillen-Zähler einer Person auf 0.
   Future<void> resetSolved(String code, String uid);
   Future<void> deleteItem(String code, String id);
+
+  /// Familien-Gedächtnis für gescannte Produkte (Barcode → Name).
+  Future<String?> productName(String code, String barcode);
+  Future<void> saveProduct(String code, String barcode, String name);
   Future<void> subscribePush(String code);
   Future<void> unsubscribePush(String code);
 }
@@ -52,12 +57,12 @@ class FirebaseConfig {
   static bool get isSet => apiKey.isNotEmpty && appId.isNotEmpty && projectId.isNotEmpty;
 
   static FirebaseOptions get options => const FirebaseOptions(
-        apiKey: apiKey,
-        appId: appId,
-        messagingSenderId: senderId,
-        projectId: projectId,
-        storageBucket: bucket == '' ? null : bucket,
-      );
+    apiKey: apiKey,
+    appId: appId,
+    messagingSenderId: senderId,
+    projectId: projectId,
+    storageBucket: bucket == '' ? null : bucket,
+  );
 }
 
 /// Startet Firebase einmal pro Isolate (App, Hintergrund-Mitteilung, Hintergrund-Abgleich).
@@ -77,7 +82,9 @@ class FirebaseBackend implements Backend {
   @override
   Future<String> signIn() async {
     final auth = FirebaseAuth.instance;
-    final u = auth.currentUser ?? await auth.authStateChanges().first.timeout(const Duration(seconds: 3), onTimeout: () => null);
+    final u =
+        auth.currentUser ??
+        await auth.authStateChanges().first.timeout(const Duration(seconds: 3), onTimeout: () => null);
     if (u != null) return u.uid;
     final cred = await auth.signInAnonymously();
     return cred.user!.uid;
@@ -100,17 +107,15 @@ class FirebaseBackend implements Backend {
   Future<List<Member>> membersOnce(String code) async => _members(await _fam(code).collection('members').get());
 
   @override
-  Future<void> saveMember(String code, Member me) =>
-      _fam(code)
-          .collection('members')
-          .doc(me.uid)
-          .set({...me.toMap(), 'seen': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+  Future<void> saveMember(String code, Member me) => _fam(code).collection('members').doc(me.uid).set({
+    ...me.toMap(),
+    'seen': FieldValue.serverTimestamp(),
+  }, SetOptions(merge: true));
 
   @override
   Future<void> removeMember(String code, String uid) => _fam(code).collection('members').doc(uid).delete();
 
-  List<Item> _items(QuerySnapshot<Map<String, dynamic>> s) =>
-      s.docs.map((d) => Item.fromMap(d.id, d.data())).toList();
+  List<Item> _items(QuerySnapshot<Map<String, dynamic>> s) => s.docs.map((d) => Item.fromMap(d.id, d.data())).toList();
 
   @override
   Stream<List<Item>> items(String code) => _fam(code).collection('items').snapshots().map(_items);
@@ -128,23 +133,28 @@ class FirebaseBackend implements Backend {
 
   @override
   Future<void> assign(String code, String id, List<Member> to) => _fam(code).collection('items').doc(id).update({
-        'assignees': assigneesToList(to),
-        'assignedTo': FieldValue.delete(),
-        'assignedName': FieldValue.delete(),
-        'assignedColor': FieldValue.delete(),
-      });
+    'assignees': assigneesToList(to),
+    'assignedTo': FieldValue.delete(),
+    'assignedName': FieldValue.delete(),
+    'assignedColor': FieldValue.delete(),
+  });
 
   @override
   Future<void> setDone(String code, String id, bool done, Member by, {String? countFor}) async {
-    await _fam(code).collection('items').doc(id).update(done
-        ? {
-            'done': true,
-            'doneBy': by.uid,
-            'doneByName': by.name,
-            'doneColor': by.color,
-            'doneAt': FieldValue.serverTimestamp(),
-          }
-        : {'done': false, 'doneBy': null, 'doneByName': null, 'doneColor': null, 'doneAt': null});
+    await _fam(code)
+        .collection('items')
+        .doc(id)
+        .update(
+          done
+              ? {
+                  'done': true,
+                  'doneBy': by.uid,
+                  'doneByName': by.name,
+                  'doneColor': by.color,
+                  'doneAt': FieldValue.serverTimestamp(),
+                }
+              : {'done': false, 'doneBy': null, 'doneByName': null, 'doneColor': null, 'doneAt': null},
+        );
     if (countFor == null) return;
     // Getrennt vom Haken: Fehlt die neue Firebase-Regel noch, funktioniert das Abhaken trotzdem.
     try {
@@ -158,11 +168,18 @@ class FirebaseBackend implements Backend {
   Future<String?> familyCreator(String code) async => (await _fam(code).get()).data()?['createdBy'] as String?;
 
   @override
-  Future<void> resetSolved(String code, String uid) =>
-      _fam(code).collection('members').doc(uid).update({'solved': 0});
+  Future<void> resetSolved(String code, String uid) => _fam(code).collection('members').doc(uid).update({'solved': 0});
 
   @override
   Future<void> deleteItem(String code, String id) => _fam(code).collection('items').doc(id).delete();
+
+  @override
+  Future<String?> productName(String code, String barcode) async =>
+      (await _fam(code).collection('products').doc(barcode).get()).data()?['name'] as String?;
+
+  @override
+  Future<void> saveProduct(String code, String barcode, String name) =>
+      _fam(code).collection('products').doc(barcode).set({'name': name, 'savedAt': FieldValue.serverTimestamp()});
 
   @override
   Future<void> subscribePush(String code) => FirebaseMessaging.instance.subscribeToTopic(pushTopic(code));
@@ -257,37 +274,38 @@ class MemoryBackend implements Backend {
 
   @override
   Future<void> addItem(String code, Item d) async => put(
-      code,
-      Item(
-        id: 'i${_next++}',
-        list: d.list,
-        text: d.text,
-        createdBy: d.createdBy,
-        createdByName: d.createdByName,
-        createdColor: d.createdColor,
-        createdAt: DateTime.now(),
-        assignees: d.assignees,
-        scope: d.scope,
-        period: d.period,
-      ));
+    code,
+    Item(
+      id: 'i${_next++}',
+      list: d.list,
+      text: d.text,
+      createdBy: d.createdBy,
+      createdByName: d.createdByName,
+      createdColor: d.createdColor,
+      createdAt: DateTime.now(),
+      assignees: d.assignees,
+      scope: d.scope,
+      period: d.period,
+    ),
+  );
 
   Item _copy(Item o, {String? text, bool? done, Member? by, List<Member>? to}) => Item(
-        id: o.id,
-        list: o.list,
-        text: text ?? o.text,
-        createdBy: o.createdBy,
-        createdByName: o.createdByName,
-        createdColor: o.createdColor,
-        createdAt: o.createdAt,
-        done: done ?? o.done,
-        doneBy: done == null ? o.doneBy : (done ? by?.uid : null),
-        doneByName: done == null ? o.doneByName : (done ? by?.name : null),
-        doneColor: done == null ? o.doneColor : (done ? by?.color : null),
-        doneAt: done == null ? o.doneAt : (done ? DateTime.now() : null),
-        assignees: to ?? o.assignees,
-        scope: o.scope,
-        period: o.period,
-      );
+    id: o.id,
+    list: o.list,
+    text: text ?? o.text,
+    createdBy: o.createdBy,
+    createdByName: o.createdByName,
+    createdColor: o.createdColor,
+    createdAt: o.createdAt,
+    done: done ?? o.done,
+    doneBy: done == null ? o.doneBy : (done ? by?.uid : null),
+    doneByName: done == null ? o.doneByName : (done ? by?.name : null),
+    doneColor: done == null ? o.doneColor : (done ? by?.color : null),
+    doneAt: done == null ? o.doneAt : (done ? DateTime.now() : null),
+    assignees: to ?? o.assignees,
+    scope: o.scope,
+    period: o.period,
+  );
 
   @override
   Future<void> assign(String code, String id, List<Member> to) async {
@@ -314,6 +332,14 @@ class MemoryBackend implements Backend {
     _items[code]?.remove(id);
     _itemCtl.add(code);
   }
+
+  final products = <String, Map<String, String>>{};
+
+  @override
+  Future<String?> productName(String code, String barcode) async => products[code]?[barcode];
+
+  @override
+  Future<void> saveProduct(String code, String barcode, String name) async => (products[code] ??= {})[barcode] = name;
 
   @override
   Future<void> subscribePush(String code) async => subscribed.add(code);

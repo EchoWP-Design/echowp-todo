@@ -75,20 +75,26 @@ class MissingConfigApp extends StatelessWidget {
         body: SafeArea(
           child: Padding(
             padding: EdgeInsets.all(24),
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(Icons.cloud_off, size: 64, color: echoYellow),
-              SizedBox(height: 16),
-              Text('Firebase ist nicht eingerichtet',
-                  textAlign: TextAlign.center, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-              SizedBox(height: 12),
-              Text(
-                'Diese Version wurde ohne Firebase-Zugangsdaten gebaut. '
-                'Bitte das GitHub-Secret GOOGLE_SERVICES_JSON hinterlegen und die App neu bauen lassen '
-                '(siehe Anleitung, Schritt 3).',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: echoMuted),
-              ),
-            ]),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.cloud_off, size: 64, color: echoYellow),
+                SizedBox(height: 16),
+                Text(
+                  'Firebase ist nicht eingerichtet',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                ),
+                SizedBox(height: 12),
+                Text(
+                  'Diese Version wurde ohne Firebase-Zugangsdaten gebaut. '
+                  'Bitte das GitHub-Secret GOOGLE_SERVICES_JSON hinterlegen und die App neu bauen lassen '
+                  '(siehe Anleitung, Schritt 3).',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: echoMuted),
+                ),
+              ],
+            ),
           ),
         ),
       ),

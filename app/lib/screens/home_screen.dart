@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
+import '../changelog.dart';
 import '../focus_timer.dart';
 import '../models.dart';
 import '../services.dart';
@@ -12,6 +13,7 @@ import '../theme.dart';
 import '../updater.dart';
 import 'common.dart';
 import 'focus_screen.dart';
+import 'scan_screen.dart';
 import 'settings_screen.dart';
 import 'setup_screen.dart';
 
@@ -38,8 +40,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         st.justCreated = null;
         await showCodeDialog(context, c, first: true);
       }
+      if (mounted) await _whatsNew(st);
       _autoUpdateCheck();
     });
+  }
+
+  /// Einmal nach jedem Update „Neu in dieser Version“, bei Erstinstallation die letzten 3 Versionen.
+  Future<void> _whatsNew(AppState st) async {
+    final p = st.prefs;
+    final list = whatsNew(
+      appVersion,
+      p.getString(Keys.whatsNewSeen),
+      isUpdate:
+          p.getString(Keys.lastUpdateCheck) != null ||
+          (DateTime.tryParse(
+                p.getString(Keys.joinedAt) ?? '',
+              )?.isBefore(DateTime.now().subtract(const Duration(minutes: 30))) ??
+              false),
+    );
+    await p.setString(Keys.whatsNewSeen, appVersion);
+    if (list.isEmpty || !mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => WhatsNewDialog(entries: list),
+    );
   }
 
   @override
@@ -89,48 +113,59 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final idx = st.current.index;
     return Scaffold(
       body: SafeArea(
-        child: Column(children: [
-          EchoHeader(
-            subtitle: st.me == null ? null : 'Hallo ${st.me!.name}',
-            subtitleTrailing: st.me == null ? null : MedalIcon(solved: st.me!.solved),
-            actions: [
-              IconButton(
-                key: const Key('einstellungen'),
-                tooltip: 'Einstellungen',
-                icon: const Icon(Icons.settings_outlined, color: echoYellow),
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
-              ),
-            ],
-          ),
-          if (_update != null)
-            MaterialBanner(
-              backgroundColor: echoYellow,
-              content: Text('Neue Version ${_update!.label} verfügbar',
-                  style: const TextStyle(color: echoBlack, fontWeight: FontWeight.w700)),
+        child: Column(
+          children: [
+            EchoHeader(
+              subtitle: st.me == null ? null : 'Hallo ${st.me!.name}',
+              subtitleTrailing: st.me == null ? null : MedalIcon(solved: st.me!.solved),
               actions: [
-                TextButton(
-                    onPressed: () => setState(() => _update = null),
-                    child: const Text('Später', style: TextStyle(color: echoBlack))),
-                TextButton(
-                  onPressed: () => openUpdate(context, _update!),
-                  child: const Text('Laden', style: TextStyle(color: echoBlack, fontWeight: FontWeight.w900)),
+                IconButton(
+                  key: const Key('einstellungen'),
+                  tooltip: 'Einstellungen',
+                  icon: const Icon(Icons.settings_outlined, color: echoYellow),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
                 ),
               ],
             ),
-          if (st.error != null)
-            Container(
-              width: double.infinity,
-              color: const Color(0x33FF5A5F),
-              padding: const EdgeInsets.all(8),
-              child: Text(st.error!, style: const TextStyle(fontSize: 12)),
+            if (_update != null)
+              MaterialBanner(
+                backgroundColor: echoYellow,
+                content: Text(
+                  'Neue Version ${_update!.label} verfügbar',
+                  style: const TextStyle(color: echoBlack, fontWeight: FontWeight.w700),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => setState(() => _update = null),
+                    child: const Text('Später', style: TextStyle(color: echoBlack)),
+                  ),
+                  TextButton(
+                    onPressed: () => openUpdate(context, _update!),
+                    child: const Text(
+                      'Laden',
+                      style: TextStyle(color: echoBlack, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                ],
+              ),
+            if (st.error != null)
+              Container(
+                width: double.infinity,
+                color: const Color(0x33FF5A5F),
+                padding: const EdgeInsets.all(8),
+                child: Text(st.error!, style: const TextStyle(fontSize: 12)),
+              ),
+            Expanded(
+              child: IndexedStack(
+                index: idx,
+                children: const [
+                  OverviewPage(),
+                  ListPage(list: ListKind.shop),
+                ],
+              ),
             ),
-          Expanded(
-            child: IndexedStack(index: idx, children: const [
-              OverviewPage(),
-              ListPage(list: ListKind.shop),
-            ]),
-          ),
-        ]),
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton(
         key: const Key('neu'),
@@ -154,13 +189,78 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   NavigationDestination _dest(AppState st, ListKind l, IconData icon, IconData sel) {
     final n = st.badge(l);
     Widget wrap(IconData i) => Badge(
-          key: ValueKey('plakette_${l.id}'),
-          isLabelVisible: n > 0,
-          backgroundColor: const Color(0xFFFF5A5F),
-          label: Text('$n'),
-          child: Icon(i),
-        );
-    return NavigationDestination(icon: wrap(icon), selectedIcon: wrap(sel), label: l == ListKind.todo ? 'Übersicht' : 'Einkaufsliste');
+      key: ValueKey('plakette_${l.id}'),
+      isLabelVisible: n > 0,
+      backgroundColor: const Color(0xFFFF5A5F),
+      label: Text('$n'),
+      child: Icon(i),
+    );
+    return NavigationDestination(
+      icon: wrap(icon),
+      selectedIcon: wrap(sel),
+      label: l == ListKind.todo ? 'Übersicht' : 'Einkaufsliste',
+    );
+  }
+}
+
+/// „Neu in dieser Version“ bzw. Verlauf der letzten Versionen.
+class WhatsNewDialog extends StatelessWidget {
+  final List<ChangelogEntry> entries;
+  const WhatsNewDialog({super.key, required this.entries});
+
+  @override
+  Widget build(BuildContext context) {
+    final single = entries.length == 1;
+    return AlertDialog(
+      key: const Key('neu_in_version'),
+      backgroundColor: echoSurface,
+      title: Row(
+        children: [
+          const Icon(Icons.auto_awesome, color: echoYellow),
+          const SizedBox(width: 8),
+          Expanded(child: Text(single ? 'Neu in Version ${entries.first.version}' : 'Neu in den letzten Versionen')),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final e in entries) ...[
+              if (!single)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 4),
+                  child: Text(
+                    'Version ${e.version}',
+                    style: const TextStyle(color: echoYellow, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              for (final i in e.items)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '•  ',
+                        style: TextStyle(color: echoYellow, fontWeight: FontWeight.w900),
+                      ),
+                      Expanded(child: Text(i)),
+                    ],
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        FilledButton(
+          key: const Key('neu_ok'),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Alles klar'),
+        ),
+      ],
+    );
   }
 }
 
@@ -185,6 +285,9 @@ Future<void> showAddSheet(BuildContext context, ListKind list) {
       myUid: st.uid,
       week: weekNumber(st.clock()),
       onAdd: (t, who, scope) => st.add(list, t, assignees: who, scope: scope),
+      onScan: list == ListKind.shop
+          ? (ctx) => scanAndAdd(ctx, st, scanner: st.barcodeScanner ?? openBarcodeScanner)
+          : null,
     ),
   );
 }
@@ -195,8 +298,18 @@ class AddSheet extends StatefulWidget {
   final String? myUid;
   final int week;
   final Future<void> Function(String text, List<Member> assignees, TodoScope scope) onAdd;
-  const AddSheet(
-      {super.key, required this.list, required this.onAdd, this.members = const [], this.myUid, this.week = 0});
+
+  /// Einkaufsliste: Barcode scannen; liefert den eingetragenen Text.
+  final Future<String?> Function(BuildContext context)? onScan;
+  const AddSheet({
+    super.key,
+    required this.list,
+    required this.onAdd,
+    this.onScan,
+    this.members = const [],
+    this.myUid,
+    this.week = 0,
+  });
 
   @override
   State<AddSheet> createState() => _AddSheetState();
@@ -232,81 +345,123 @@ class _AddSheetState extends State<AddSheet> {
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).viewInsets.bottom + 16),
       child: SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(todo ? 'Neues ToDo' : 'Auf die Einkaufsliste',
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('eingabe'),
-            controller: ctl,
-            autofocus: true,
-            textCapitalization: TextCapitalization.sentences,
-            maxLength: 120,
-            decoration: InputDecoration(labelText: todo ? 'Was ist zu tun?' : 'Was fehlt? (z. B. 2× Milch)'),
-            textInputAction: todo ? TextInputAction.done : TextInputAction.next,
-            onSubmitted: (_) => _submit(close: todo),
-          ),
-          if (todo) ...[
-            const Text('Bausteine', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final (n, tpl) in todoTemplates.indexed)
-                ActionChip(
-                  key: Key('baustein_$n'),
-                  label: Text(tpl, style: const TextStyle(fontSize: 13)),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    final (text, cursor) = applyTemplate(tpl);
-                    ctl.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: cursor));
-                    setState(() => hint = tpl.contains(templateGap) ? 'Was soll gelernt werden? Vorne eintippen.' : null);
-                  },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              todo ? 'Neues ToDo' : 'Auf die Einkaufsliste',
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('eingabe'),
+              controller: ctl,
+              autofocus: true,
+              textCapitalization: TextCapitalization.sentences,
+              maxLength: 120,
+              decoration: InputDecoration(labelText: todo ? 'Was ist zu tun?' : 'Was fehlt? (z. B. 2× Milch)'),
+              textInputAction: todo ? TextInputAction.done : TextInputAction.next,
+              onSubmitted: (_) => _submit(close: todo),
+            ),
+            if (widget.onScan != null) ...[
+              OutlinedButton.icon(
+                key: const Key('scannen'),
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Barcode scannen'),
+                onPressed: () async {
+                  final added = await widget.onScan!(context);
+                  if (added != null && mounted) setState(() => hint = '✓ $added eingetragen');
+                },
+              ),
+              if (hint != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    hint!,
+                    key: const Key('scan_hinweis'),
+                    style: const TextStyle(color: echoYellow, fontSize: 12),
+                  ),
                 ),
-            ]),
-            if (hint != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(hint!, style: const TextStyle(color: echoYellow, fontSize: 12)),
+            ],
+            if (todo) ...[
+              const Text('Bausteine', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final (n, tpl) in todoTemplates.indexed)
+                    ActionChip(
+                      key: Key('baustein_$n'),
+                      label: Text(tpl, style: const TextStyle(fontSize: 13)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        final (text, cursor) = applyTemplate(tpl);
+                        ctl.value = TextEditingValue(
+                          text: text,
+                          selection: TextSelection.collapsed(offset: cursor),
+                        );
+                        setState(
+                          () => hint = tpl.contains(templateGap) ? 'Was soll gelernt werden? Vorne eintippen.' : null,
+                        );
+                      },
+                    ),
+                ],
               ),
-            const SizedBox(height: 10),
-            const Text('Bis wann?', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            Wrap(spacing: 8, children: [
-              ChoiceChip(
-                key: const Key('neu_heute'),
-                avatar: const Icon(Icons.today, size: 16),
-                label: const Text('Heute'),
-                selected: scope == TodoScope.day,
-                onSelected: (_) => setState(() => scope = TodoScope.day),
+              if (hint != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(hint!, style: const TextStyle(color: echoYellow, fontSize: 12)),
+                ),
+              const SizedBox(height: 10),
+              const Text('Bis wann?', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    key: const Key('neu_heute'),
+                    avatar: const Icon(Icons.today, size: 16),
+                    label: const Text('Heute'),
+                    selected: scope == TodoScope.day,
+                    onSelected: (_) => setState(() => scope = TodoScope.day),
+                  ),
+                  ChoiceChip(
+                    key: const Key('neu_woche'),
+                    avatar: const Icon(Icons.date_range, size: 16),
+                    label: Text('Diese Woche (KW ${widget.week})'),
+                    selected: scope == TodoScope.week,
+                    onSelected: (_) => setState(() => scope = TodoScope.week),
+                  ),
+                ],
               ),
-              ChoiceChip(
-                key: const Key('neu_woche'),
-                avatar: const Icon(Icons.date_range, size: 16),
-                label: Text('Diese Woche (KW ${widget.week})'),
-                selected: scope == TodoScope.week,
-                onSelected: (_) => setState(() => scope = TodoScope.week),
+              const SizedBox(height: 10),
+            ],
+            if (todo && widget.members.length > 1) ...[
+              const Text('Für wen? (mehrere möglich)', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              AssigneeChips(
+                members: widget.members,
+                myUid: widget.myUid,
+                selected: who,
+                onChanged: (v) => setState(() => who = v),
               ),
-            ]),
-            const SizedBox(height: 10),
-          ],
-          if (todo && widget.members.length > 1) ...[
-            const Text('Für wen? (mehrere möglich)', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            AssigneeChips(
-              members: widget.members,
-              myUid: widget.myUid,
-              selected: who,
-              onChanged: (v) => setState(() => who = v),
+            ],
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                if (!todo)
+                  const Expanded(
+                    child: Text('Enter = nächster Artikel', style: TextStyle(color: echoMuted, fontSize: 12)),
+                  )
+                else
+                  const Spacer(),
+                FilledButton(key: const Key('hinzufuegen'), onPressed: _submit, child: const Text('Hinzufügen')),
+              ],
             ),
           ],
-          const SizedBox(height: 8),
-          Row(children: [
-            if (!todo)
-              const Expanded(child: Text('Enter = nächster Artikel', style: TextStyle(color: echoMuted, fontSize: 12)))
-            else
-              const Spacer(),
-            FilledButton(key: const Key('hinzufuegen'), onPressed: _submit, child: const Text('Hinzufügen')),
-          ]),
-        ]),
+        ),
       ),
     );
   }
@@ -321,21 +476,23 @@ class _MineFilter extends StatelessWidget {
     final st = context.watch<AppState>();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-      child: Row(children: [
-        ChoiceChip(
-          key: const Key('filter_alle'),
-          label: const Text('Alle'),
-          selected: !st.onlyMine,
-          onSelected: (_) => st.setOnlyMine(false),
-        ),
-        const SizedBox(width: 8),
-        ChoiceChip(
-          key: const Key('filter_mich'),
-          label: const Text('Für mich'),
-          selected: st.onlyMine,
-          onSelected: (_) => st.setOnlyMine(true),
-        ),
-      ]),
+      child: Row(
+        children: [
+          ChoiceChip(
+            key: const Key('filter_alle'),
+            label: const Text('Alle'),
+            selected: !st.onlyMine,
+            onSelected: (_) => st.setOnlyMine(false),
+          ),
+          const SizedBox(width: 8),
+          ChoiceChip(
+            key: const Key('filter_mich'),
+            label: const Text('Für mich'),
+            selected: st.onlyMine,
+            onSelected: (_) => st.setOnlyMine(true),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -389,63 +546,90 @@ class OverviewPage extends StatelessWidget {
 
     Widget section(String keyName, IconData icon, String title, String sub, List<Item> list, String empty) {
       final open = list.where((i) => !i.done).length;
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          key: Key('abschnitt_$keyName'),
-          padding: const EdgeInsets.fromLTRB(20, 14, 16, 6),
-          child: Row(children: [
-            Icon(icon, color: echoYellow, size: 20),
-            const SizedBox(width: 8),
-            Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(sub,
-                  overflow: TextOverflow.ellipsis, style: const TextStyle(color: echoMuted, fontWeight: FontWeight.w700)),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                  color: open > 0 ? echoYellow : echoSurface2, borderRadius: BorderRadius.circular(10)),
-              child: Text('$open',
-                  key: Key('anzahl_$keyName'),
-                  style: TextStyle(color: open > 0 ? echoBlack : echoMuted, fontWeight: FontWeight.w900)),
-            ),
-          ]),
-        ),
-        if (list.isEmpty)
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 2, 16, 8),
-            child: Text(empty, style: const TextStyle(color: echoMuted)),
+            key: Key('abschnitt_$keyName'),
+            padding: const EdgeInsets.fromLTRB(20, 14, 16, 6),
+            child: Row(
+              children: [
+                Icon(icon, color: echoYellow, size: 20),
+                const SizedBox(width: 8),
+                Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    sub,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: echoMuted, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: open > 0 ? echoYellow : echoSurface2,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '$open',
+                    key: Key('anzahl_$keyName'),
+                    style: TextStyle(color: open > 0 ? echoBlack : echoMuted, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ],
+            ),
           ),
-        for (final i in list) ItemTile(item: i, key: ValueKey(i.id)),
-      ]);
+          if (list.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 2, 16, 8),
+              child: Text(empty, style: const TextStyle(color: echoMuted)),
+            ),
+          for (final i in list) ItemTile(item: i, key: ValueKey(i.id)),
+        ],
+      );
     }
 
-    return ListView(padding: const EdgeInsets.only(bottom: 96), children: [
-      const _FocusButton(),
-      if (st.members.length > 1) const _MineFilter(),
-      section('heute', Icons.today, 'Heute', shortDay(dayKey(now)), day,
-          st.onlyMine ? 'Heute nichts für dich. Herrlich!' : 'Nichts zu tun. Herrlich!'),
-      section('woche', Icons.date_range, 'Diese Woche', 'KW $kw · bis ${shortDay(dayKey(sunday))}', week,
-          st.onlyMine ? 'Diese Woche nichts für dich.' : 'Diese Woche nichts zu tun.'),
-      if (doneCount > 0)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Center(
-            child: TextButton.icon(
-              key: const Key('erledigte_todo'),
-              icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-              label: Text('$doneCount erledigte löschen'),
-              onPressed: () async {
-                final n = await st.deleteDone(ListKind.todo);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$n erledigte ToDos gelöscht')));
-                }
-              },
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 96),
+      children: [
+        const _FocusButton(),
+        if (st.members.length > 1) const _MineFilter(),
+        section(
+          'heute',
+          Icons.today,
+          'Heute',
+          shortDay(dayKey(now)),
+          day,
+          st.onlyMine ? 'Heute nichts für dich. Herrlich!' : 'Nichts zu tun. Herrlich!',
+        ),
+        section(
+          'woche',
+          Icons.date_range,
+          'Diese Woche',
+          'KW $kw · bis ${shortDay(dayKey(sunday))}',
+          week,
+          st.onlyMine ? 'Diese Woche nichts für dich.' : 'Diese Woche nichts zu tun.',
+        ),
+        if (doneCount > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Center(
+              child: TextButton.icon(
+                key: const Key('erledigte_todo'),
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                label: Text('$doneCount erledigte löschen'),
+                onPressed: () async {
+                  final n = await st.deleteDone(ListKind.todo);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$n erledigte ToDos gelöscht')));
+                  }
+                },
+              ),
             ),
           ),
-        ),
-    ]);
+      ],
+    );
   }
 }
 
@@ -464,40 +648,52 @@ class ListPage extends StatelessWidget {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.shopping_basket_outlined, size: 64, color: echoMuted),
-            SizedBox(height: 12),
-            Text('Einkaufsliste ist leer.', style: TextStyle(color: echoMuted, fontSize: 16)),
-            SizedBox(height: 4),
-            Text('Mit + etwas hinzufügen.', style: TextStyle(color: echoMuted)),
-          ]),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.shopping_basket_outlined, size: 64, color: echoMuted),
+              SizedBox(height: 12),
+              Text('Einkaufsliste ist leer.', style: TextStyle(color: echoMuted, fontSize: 16)),
+              SizedBox(height: 4),
+              Text('Mit + etwas hinzufügen.', style: TextStyle(color: echoMuted)),
+            ],
+          ),
         ),
       );
     }
-    return ListView(padding: const EdgeInsets.only(bottom: 96), children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 8, 4),
-        child: Row(children: [
-          Expanded(
-            child: Text('$open offen${done > 0 ? ' · $done erledigt' : ''}',
-                style: const TextStyle(color: echoMuted, fontWeight: FontWeight.w700)),
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 96),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 8, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$open offen${done > 0 ? ' · $done erledigt' : ''}',
+                  style: const TextStyle(color: echoMuted, fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (done > 0)
+                TextButton.icon(
+                  key: Key('erledigte_${list.id}'),
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                  label: const Text('Erledigte löschen'),
+                  onPressed: () async {
+                    final n = await st.deleteDone(list);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(
+                        context,
+                      ).showSnackBar(SnackBar(content: Text('$n erledigte Einträge gelöscht')));
+                    }
+                  },
+                ),
+            ],
           ),
-          if (done > 0)
-            TextButton.icon(
-              key: Key('erledigte_${list.id}'),
-              icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-              label: const Text('Erledigte löschen'),
-              onPressed: () async {
-                final n = await st.deleteDone(list);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$n erledigte Einträge gelöscht')));
-                }
-              },
-            ),
-        ]),
-      ),
-      for (final i in items) ItemTile(item: i, key: ValueKey(i.id)),
-    ]);
+        ),
+        for (final i in items) ItemTile(item: i, key: ValueKey(i.id)),
+      ],
+    );
   }
 }
 
@@ -541,104 +737,150 @@ class ItemTile extends StatelessWidget {
         margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         clipBehavior: Clip.antiAlias,
         child: IntrinsicHeight(
-          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Container(width: 6, color: i.done ? color.withValues(alpha: 0.35) : color),
-            Expanded(
-              child: InkWell(
-                onTap: () => _toggle(context, st, i),
-                onLongPress: () => _editDialog(context, st, i),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 8, 12, 8),
-                  child: Row(children: [
-                    Checkbox(
-                      key: Key('haken_${i.id}'),
-                      value: i.done,
-                      activeColor: solverColor == null ? echoYellow : Color(solverColor),
-                      checkColor: echoBlack,
-                      side: BorderSide(color: color, width: 2),
-                      onChanged: (_) => _toggle(context, st, i),
-                    ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Row(children: [
-                          Flexible(
-                            child: Text(i.text,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  color: i.done ? echoMuted : Colors.white,
-                                  decoration: i.done ? TextDecoration.lineThrough : null,
-                                )),
-                          ),
-                          if (due != DueState.ok) ...[
-                            const SizedBox(width: 6),
-                            Icon(Icons.warning_rounded,
-                                key: Key('warnung_${i.id}'), color: const Color(0xFFFF3B30), size: 20),
-                          ],
-                          if (isNew) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                              decoration: BoxDecoration(color: echoYellow, borderRadius: BorderRadius.circular(6)),
-                              child: const Text('NEU',
-                                  style: TextStyle(color: echoBlack, fontSize: 10, fontWeight: FontWeight.w900)),
-                            ),
-                          ],
-                        ]),
-                        if (dueText != null) ...[
-                          const SizedBox(height: 3),
-                          Text(dueText,
-                              style: const TextStyle(
-                                  color: Color(0xFFFF3B30), fontSize: 12, fontWeight: FontWeight.w900)),
-                        ],
-                        if (people.isNotEmpty) ...[
-                          const SizedBox(height: 3),
-                          Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                            const Text('für', style: TextStyle(color: echoMuted, fontSize: 13)),
-                            for (final m in people)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                                decoration: BoxDecoration(
-                                    color: Color(m.color).withValues(alpha: 0.18),
-                                    border: Border.all(color: Color(m.color)),
-                                    borderRadius: BorderRadius.circular(8)),
-                                child: Text(m.uid == st.uid ? 'dich' : m.name,
-                                    style: TextStyle(
-                                        color: Color(m.color), fontSize: 12, fontWeight: FontWeight.w900)),
-                              ),
-                          ]),
-                        ],
-                        const SizedBox(height: 3),
-                        Text.rich(
-                          TextSpan(children: [
-                            const TextSpan(text: 'erstellt von '),
-                            TextSpan(text: creator, style: TextStyle(color: color, fontWeight: FontWeight.w700)),
-                            ..._medal(st.memberById(i.createdBy)),
-                            TextSpan(text: ' · ${shortTime(i.createdAt)}'),
-                          ]),
-                          style: const TextStyle(color: echoMuted, fontSize: 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(width: 6, color: i.done ? color.withValues(alpha: 0.35) : color),
+              Expanded(
+                child: InkWell(
+                  onTap: () => _toggle(context, st, i),
+                  onLongPress: () => _editDialog(context, st, i),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 8, 12, 8),
+                    child: Row(
+                      children: [
+                        Checkbox(
+                          key: Key('haken_${i.id}'),
+                          value: i.done,
+                          activeColor: solverColor == null ? echoYellow : Color(solverColor),
+                          checkColor: echoBlack,
+                          side: BorderSide(color: color, width: 2),
+                          onChanged: (_) => _toggle(context, st, i),
                         ),
-                        if (i.done && solver != null)
-                          Text.rich(
-                            TextSpan(children: [
-                              TextSpan(text: i.list == ListKind.todo ? 'gelöst von ' : 'gekauft von '),
-                              TextSpan(
-                                  text: solver,
-                                  style: TextStyle(
-                                      color: Color(solverColor ?? 0xFF9A9A9A), fontWeight: FontWeight.w700)),
-                              if (i.doneBy != null) ..._medal(st.memberById(i.doneBy!)),
-                              TextSpan(text: ' · ${shortTime(i.doneAt)}'),
-                            ]),
-                            style: const TextStyle(color: echoMuted, fontSize: 12),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      i.text,
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                        color: i.done ? echoMuted : Colors.white,
+                                        decoration: i.done ? TextDecoration.lineThrough : null,
+                                      ),
+                                    ),
+                                  ),
+                                  if (due != DueState.ok) ...[
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.warning_rounded,
+                                      key: Key('warnung_${i.id}'),
+                                      color: const Color(0xFFFF3B30),
+                                      size: 20,
+                                    ),
+                                  ],
+                                  if (isNew) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: echoYellow,
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: const Text(
+                                        'NEU',
+                                        style: TextStyle(color: echoBlack, fontSize: 10, fontWeight: FontWeight.w900),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              if (dueText != null) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  dueText,
+                                  style: const TextStyle(
+                                    color: Color(0xFFFF3B30),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ],
+                              if (people.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Wrap(
+                                  spacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    const Text('für', style: TextStyle(color: echoMuted, fontSize: 13)),
+                                    for (final m in people)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: Color(m.color).withValues(alpha: 0.18),
+                                          border: Border.all(color: Color(m.color)),
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          m.uid == st.uid ? 'dich' : m.name,
+                                          style: TextStyle(
+                                            color: Color(m.color),
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                              const SizedBox(height: 3),
+                              Text.rich(
+                                TextSpan(
+                                  children: [
+                                    const TextSpan(text: 'erstellt von '),
+                                    TextSpan(
+                                      text: creator,
+                                      style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                                    ),
+                                    ..._medal(st.memberById(i.createdBy)),
+                                    TextSpan(text: ' · ${shortTime(i.createdAt)}'),
+                                  ],
+                                ),
+                                style: const TextStyle(color: echoMuted, fontSize: 12),
+                              ),
+                              if (i.done && solver != null)
+                                Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(text: i.list == ListKind.todo ? 'gelöst von ' : 'gekauft von '),
+                                      TextSpan(
+                                        text: solver,
+                                        style: TextStyle(
+                                          color: Color(solverColor ?? 0xFF9A9A9A),
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      if (i.doneBy != null) ..._medal(st.memberById(i.doneBy!)),
+                                      TextSpan(text: ' · ${shortTime(i.doneAt)}'),
+                                    ],
+                                  ),
+                                  style: const TextStyle(color: echoMuted, fontSize: 12),
+                                ),
+                            ],
                           ),
-                      ]),
+                        ),
+                      ],
                     ),
-                  ]),
+                  ),
                 ),
               ),
-            ),
-          ]),
+            ],
+          ),
         ),
       ),
     );
@@ -649,7 +891,10 @@ class ItemTile extends StatelessWidget {
       ? const []
       : [
           const TextSpan(text: ' '),
-          WidgetSpan(alignment: PlaceholderAlignment.middle, child: MedalIcon(solved: m.solved, size: 14)),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: MedalIcon(solved: m.solved, size: 14),
+          ),
         ];
 
   Future<void> _toggle(BuildContext context, AppState st, Item i) async {
@@ -658,7 +903,10 @@ class ItemTile extends StatelessWidget {
   }
 
   Future<void> _editDialog(BuildContext context, AppState st, Item i) async {
-    final r = await showDialog<_EditResult>(context: context, builder: (ctx) => _EditDialog(item: i, st: st));
+    final r = await showDialog<_EditResult>(
+      context: context,
+      builder: (ctx) => _EditDialog(item: i, st: st),
+    );
     if (r == null) return;
     if (r.delete) {
       await st.delete(i);
@@ -705,19 +953,23 @@ class _EditDialogState extends State<_EditDialog> {
     return AlertDialog(
       backgroundColor: echoSurface,
       title: const Text('Eintrag ändern'),
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        TextField(key: const Key('aendern_text'), controller: ctl, autofocus: true, maxLength: 120),
-        if (todo && widget.st.members.length > 1) ...[
-          const Text('Für wen? (mehrere möglich)', style: TextStyle(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
-          AssigneeChips(
-            members: widget.st.members,
-            myUid: widget.st.uid,
-            selected: who,
-            onChanged: (v) => setState(() => who = v),
-          ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(key: const Key('aendern_text'), controller: ctl, autofocus: true, maxLength: 120),
+          if (todo && widget.st.members.length > 1) ...[
+            const Text('Für wen? (mehrere möglich)', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            AssigneeChips(
+              members: widget.st.members,
+              myUid: widget.st.uid,
+              selected: who,
+              onChanged: (v) => setState(() => who = v),
+            ),
+          ],
         ],
-      ]),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, const _EditResult('', [], delete: true)),
@@ -727,16 +979,15 @@ class _EditDialogState extends State<_EditDialog> {
         FilledButton(
           key: const Key('aendern_speichern'),
           onPressed: () => Navigator.pop(
-              context,
-              _EditResult(
-                  ctl.text,
-                  [
-                    for (final m in widget.st.members)
-                      if (who.contains(m.uid)) m,
-                    // Zugewiesene, die nicht mehr in der Familie sind, bleiben erhalten
-                    for (final a in widget.item.assignees)
-                      if (who.contains(a.uid) && widget.st.memberById(a.uid) == null) a,
-                  ])),
+            context,
+            _EditResult(ctl.text, [
+              for (final m in widget.st.members)
+                if (who.contains(m.uid)) m,
+              // Zugewiesene, die nicht mehr in der Familie sind, bleiben erhalten
+              for (final a in widget.item.assignees)
+                if (who.contains(a.uid) && widget.st.memberById(a.uid) == null) a,
+            ]),
+          ),
           child: const Text('Speichern'),
         ),
       ],
@@ -750,29 +1001,32 @@ class AssigneeChips extends StatelessWidget {
   final String? myUid;
   final Set<String> selected;
   final ValueChanged<Set<String>> onChanged;
-  const AssigneeChips(
-      {super.key, required this.members, required this.selected, required this.onChanged, this.myUid});
+  const AssigneeChips({super.key, required this.members, required this.selected, required this.onChanged, this.myUid});
 
   @override
   Widget build(BuildContext context) {
     final sorted = [...members]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    return Wrap(spacing: 8, runSpacing: 6, children: [
-      ChoiceChip(
-        key: const Key('fuer_alle'),
-        label: const Text('Alle'),
-        selected: selected.isEmpty,
-        onSelected: (_) => onChanged({}),
-      ),
-      for (final m in sorted)
-        FilterChip(
-          key: Key('fuer_${m.uid}'),
-          avatar: CircleAvatar(backgroundColor: Color(m.color), radius: 7),
-          label: Text(m.uid == myUid ? '${m.name} (ich)' : m.name),
-          selected: selected.contains(m.uid),
-          showCheckmark: false,
-          selectedColor: Color(m.color).withValues(alpha: 0.35),
-          onSelected: (on) => onChanged(on ? {...selected, m.uid} : ({...selected}..remove(m.uid))),
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        ChoiceChip(
+          key: const Key('fuer_alle'),
+          label: const Text('Alle'),
+          selected: selected.isEmpty,
+          onSelected: (_) => onChanged({}),
         ),
-    ]);
+        for (final m in sorted)
+          FilterChip(
+            key: Key('fuer_${m.uid}'),
+            avatar: CircleAvatar(backgroundColor: Color(m.color), radius: 7),
+            label: Text(m.uid == myUid ? '${m.name} (ich)' : m.name),
+            selected: selected.contains(m.uid),
+            showCheckmark: false,
+            selectedColor: Color(m.color).withValues(alpha: 0.35),
+            onSelected: (on) => onChanged(on ? {...selected, m.uid} : ({...selected}..remove(m.uid))),
+          ),
+      ],
+    );
   }
 }

@@ -9,7 +9,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 /// Version dieser App, muss zu `version:` in pubspec.yaml passen (Test prüft das).
-const appVersion = '1.5.0';
+const appVersion = '1.6.0';
 
 /// Build-Nummer (GitHub-Lauf), beim Bauen per `--dart-define=ECHOWP_BUILD=…` gesetzt.
 const appBuild = int.fromEnvironment('ECHOWP_BUILD');
@@ -26,8 +26,13 @@ class ReleaseInfo {
   final int build;
   final Map<String, String> assets; // Dateiname → Download-Link
 
-  const ReleaseInfo(
-      {required this.tag, required this.version, required this.build, required this.pageUrl, required this.assets});
+  const ReleaseInfo({
+    required this.tag,
+    required this.version,
+    required this.build,
+    required this.pageUrl,
+    required this.assets,
+  });
 
   String get label => 'v$version (Build $build)';
 
@@ -57,7 +62,7 @@ class Updater {
       assets: {
         for (final a in (j['assets'] as List? ?? const []))
           if (a is Map && a['name'] is String && a['browser_download_url'] is String)
-            a['name'] as String: a['browser_download_url'] as String
+            a['name'] as String: a['browser_download_url'] as String,
       },
     );
   }
@@ -83,10 +88,12 @@ class Updater {
   Future<ReleaseInfo?> latest() async {
     final http.Response r;
     try {
-      r = await _client.get(Uri.parse(_api), headers: {
-        'Accept': 'application/vnd.github+json',
-        'User-Agent': 'EchoWP-ToDo/$appVersion',
-      }).timeout(const Duration(seconds: 20));
+      r = await _client
+          .get(
+            Uri.parse(_api),
+            headers: {'Accept': 'application/vnd.github+json', 'User-Agent': 'EchoWP-ToDo/$appVersion'},
+          )
+          .timeout(const Duration(seconds: 20));
     } on TimeoutException {
       throw UpdateException('GitHub antwortet nicht. Später erneut versuchen.');
     } catch (_) {

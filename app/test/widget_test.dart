@@ -1,3 +1,9 @@
+import 'package:echowp_todo/updater.dart';
+import 'package:echowp_todo/changelog.dart';
+import 'package:http/testing.dart';
+import 'package:http/http.dart' as http;
+import 'package:echowp_todo/products.dart';
+import 'dart:convert';
 import 'package:echowp_todo/app_state.dart';
 import 'package:echowp_todo/backend.dart';
 import 'package:echowp_todo/focus_timer.dart';
@@ -9,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Future<(AppState, MemoryBackend, NoDeviceServices)> makeState({bool joined = false}) async {
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues({Keys.whatsNewSeen: appVersion});
   final prefs = await SharedPreferences.getInstance();
   final backend = MemoryBackend(uid: 'ich');
   final device = NoDeviceServices();
@@ -158,8 +164,11 @@ void main() {
     await t.tap(find.byKey(const Key('einstellungen')));
     await t.pumpAndSettle();
     expect(find.text(prettyCode(code)), findsOneWidget);
-    await t.scrollUntilVisible(find.text('Familie verlassen'), 200,
-        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first);
+    await t.scrollUntilVisible(
+      find.text('Familie verlassen'),
+      200,
+      scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+    );
     await t.tap(find.text('Familie verlassen'));
     await t.pumpAndSettle();
     await t.tap(find.text('Verlassen'));
@@ -189,11 +198,21 @@ void main() {
     expect(find.text('Anna'), findsOneWidget);
     expect(find.text('Ben'), findsOneWidget);
 
-    backend.put(st.code!, Item(
-      id: 'x1', list: ListKind.todo, text: 'Müll raus', createdBy: 'anna', createdByName: 'Anna',
-      createdColor: personColors[5], createdAt: DateTime.now(),
-      assignees: [Member(uid: 'ich', name: 'Jan', color: personColors[2])],
-      scope: TodoScope.day, period: dayKey(DateTime.now())));
+    backend.put(
+      st.code!,
+      Item(
+        id: 'x1',
+        list: ListKind.todo,
+        text: 'Müll raus',
+        createdBy: 'anna',
+        createdByName: 'Anna',
+        createdColor: personColors[5],
+        createdAt: DateTime.now(),
+        assignees: [Member(uid: 'ich', name: 'Jan', color: personColors[2])],
+        scope: TodoScope.day,
+        period: dayKey(DateTime.now()),
+      ),
+    );
     await t.pumpAndSettle();
     expect(find.text('dich'), findsOneWidget);
 
@@ -317,20 +336,21 @@ void main() {
     await t.pump();
     await st.toggle(item('Müll raus')); // wieder raus: 0
     backend.put(
-        c,
-        Item(
-          id: 'a1',
-          list: ListKind.todo,
-          text: 'Katze füttern',
-          createdBy: 'anna',
-          createdByName: 'Anna',
-          createdColor: 0xFF4DA3FF,
-          createdAt: DateTime.now(),
-          done: true,
-          doneBy: 'anna',
-          doneByName: 'Anna',
-          doneColor: 0xFF4DA3FF,
-        ));
+      c,
+      Item(
+        id: 'a1',
+        list: ListKind.todo,
+        text: 'Katze füttern',
+        createdBy: 'anna',
+        createdByName: 'Anna',
+        createdColor: 0xFF4DA3FF,
+        createdAt: DateTime.now(),
+        done: true,
+        doneBy: 'anna',
+        doneByName: 'Anna',
+        doneColor: 0xFF4DA3FF,
+      ),
+    );
     await backend.setDone(c, 'a1', true, st.memberById('anna')!, countFor: 'anna'); // Annas Punkt
     await t.pump();
     expect(st.memberById('anna')!.solved, 1);
@@ -369,7 +389,13 @@ void main() {
     await backend.saveMember(c, const Member(uid: 'anna', name: 'Anna', color: 0xFF4DA3FF));
     backend.put(c, fremd('x', ListKind.todo, 'Holz nachlegen'));
     for (var n = 0; n < 12; n++) {
-      await backend.setDone(c, 'x', true, const Member(uid: 'anna', name: 'Anna', color: 0xFF4DA3FF), countFor: 'anna');
+      await backend.setDone(
+        c,
+        'x',
+        true,
+        const Member(uid: 'anna', name: 'Anna', color: 0xFF4DA3FF),
+        countFor: 'anna',
+      );
     }
     await t.pumpWidget(EchoTodoApp(state: st));
     await t.pumpAndSettle();
@@ -461,5 +487,106 @@ void main() {
     await t.pump();
     expect(find.text('Fokus-Timer'), findsOneWidget);
     expect(device.focusAlarm, isNull);
+  });
+
+  testWidgets('Barcode scannen: Name erkannt, Anzahl wählen, Familie merkt sich das Produkt', (t) async {
+    phone(t);
+    final (st0, backend, device) = await makeState();
+    // Zustand mit Produktdatenbank-Ersatz
+    final lookups = <String>[];
+    final st = AppState(
+      backend: backend,
+      device: device,
+      prefs: st0.prefs,
+      lookup: ProductLookup(
+        client: MockClient((r) async {
+          lookups.add(r.url.path);
+          return r.url.path.contains('4008400402222')
+              ? http.Response(
+                  jsonEncode({
+                    'status': 1,
+                    'product': {'product_name': 'H-Milch', 'brands': 'Weihenstephan'},
+                  }),
+                  200,
+                  headers: {'content-type': 'application/json; charset=utf-8'},
+                )
+              : http.Response('{"status":0}', 404);
+        }),
+      ),
+    );
+    await st.start();
+    await st.createFamily('Jan', personColors[2]);
+    st.justCreated = null;
+    var next = '4008400402222';
+    st.barcodeScanner = (_) async => next;
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    st.selectTab(ListKind.shop);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('neu')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('scannen')));
+    await t.pumpAndSettle();
+    expect(find.text('Produkt erkannt'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Weihenstephan H-Milch'), findsOneWidget);
+    await t.tap(find.byKey(const Key('menge_plus')));
+    await t.tap(find.byKey(const Key('menge_plus')));
+    await t.pump();
+    expect(find.text('3'), findsOneWidget);
+    await t.tap(find.byKey(const Key('scan_eintragen')));
+    await t.pumpAndSettle();
+    expect(st.items.single.text, '3× Weihenstephan H-Milch');
+    expect(find.text('✓ 3× Weihenstephan H-Milch eingetragen'), findsOneWidget);
+    expect(await backend.productName(st.code!, '4008400402222'), 'Weihenstephan H-Milch');
+
+    // Unbekanntes Produkt: Namen eintippen, beim zweiten Scan kennt die App es ohne Internet
+    next = '4000000000017';
+    await t.tap(find.byKey(const Key('scannen')));
+    await t.pumpAndSettle();
+    expect(find.text('Unbekanntes Produkt'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('scan_name')), 'Katzenstreu');
+    await t.tap(find.byKey(const Key('scan_eintragen')));
+    await t.pumpAndSettle();
+    expect(st.items.map((i) => i.text), contains('Katzenstreu'));
+    final before = lookups.length;
+    await t.tap(find.byKey(const Key('scannen')));
+    await t.pumpAndSettle();
+    expect(find.text('Produkt erkannt'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Katzenstreu'), findsOneWidget);
+    expect(lookups.length, before, reason: 'aus dem Familien-Gedächtnis, ohne Internet');
+    await t.tap(find.text('Abbrechen'));
+    await t.pumpAndSettle();
+    expect(st.items.length, 2);
+  });
+
+  testWidgets('Erstinstallation: Verlauf der letzten 3 Versionen, danach nicht mehr', (t) async {
+    phone(t);
+    final (st, _, _) = await makeState(joined: true);
+    await st.prefs.remove(Keys.whatsNewSeen);
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(find.text('Neu in den letzten Versionen'), findsOneWidget);
+    for (final e in changelog.take(3)) {
+      expect(find.text('Version ${e.version}'), findsOneWidget);
+    }
+    await t.tap(find.byKey(const Key('neu_ok')));
+    await t.pumpAndSettle();
+    expect(st.prefs.getString(Keys.whatsNewSeen), appVersion);
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('neu_in_version')), findsNothing);
+  });
+
+  testWidgets('Nach einem Update: „Neu in Version …“', (t) async {
+    phone(t);
+    final (st, _, _) = await makeState(joined: true);
+    await st.prefs.setString(Keys.whatsNewSeen, changelog[1].version);
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(find.text('Neu in Version $appVersion'), findsOneWidget);
+    expect(find.text(changelog.first.items.first), findsOneWidget);
+    await t.tap(find.byKey(const Key('neu_ok')));
+    await t.pumpAndSettle();
   });
 }

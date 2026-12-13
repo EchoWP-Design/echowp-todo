@@ -53,6 +53,13 @@ service cloud.firestore {
         allow delete: if isMember(fid);
       }
 
+      // Gescannte Produkte: Barcode → Name (Familien-Gedächtnis)
+      match /products/{pid} {
+        allow read: if isMember(fid);
+        allow create, update: if isMember(fid) && pid.size() <= 14
+          && request.resource.data.name is string && request.resource.data.name.size() <= 80;
+      }
+
       match /items/{iid} {
         allow read, delete: if isMember(fid);
         allow create: if isMember(fid)

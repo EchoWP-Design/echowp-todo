@@ -39,12 +39,16 @@ ThemeData echoTheme() {
       backgroundColor: echoBlack,
       indicatorColor: echoYellow,
       iconTheme: WidgetStateProperty.resolveWith(
-          (s) => IconThemeData(color: s.contains(WidgetState.selected) ? echoBlack : echoMuted)),
-      labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
+        (s) => IconThemeData(color: s.contains(WidgetState.selected) ? echoBlack : echoMuted),
+      ),
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (s) => TextStyle(
           fontFamily: 'Inter',
           fontSize: 12,
           fontWeight: s.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w400,
-          color: s.contains(WidgetState.selected) ? echoYellow : echoMuted)),
+          color: s.contains(WidgetState.selected) ? echoYellow : echoMuted,
+        ),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -66,12 +70,16 @@ ThemeData echoTheme() {
       fillColor: echoSurface2,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
       focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: echoYellow, width: 1.5)),
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: echoYellow, width: 1.5),
+      ),
       labelStyle: const TextStyle(color: echoMuted),
     ),
     sliderTheme: const SliderThemeData(activeTrackColor: echoYellow, thumbColor: echoYellow),
     dividerTheme: const DividerThemeData(color: echoSurface2),
     snackBarTheme: const SnackBarThemeData(
-        backgroundColor: echoYellow, contentTextStyle: TextStyle(color: echoBlack, fontFamily: 'Inter')),
+      backgroundColor: echoYellow,
+      contentTextStyle: TextStyle(color: echoBlack, fontFamily: 'Inter'),
+    ),
   );
 }

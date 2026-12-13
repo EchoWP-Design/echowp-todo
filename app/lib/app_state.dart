@@ -3,12 +3,13 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'backend.dart';
 import 'focus_timer.dart';
 import 'models.dart';
+import 'products.dart';
 import 'services.dart';
 
 class AppState extends ChangeNotifier {
@@ -16,7 +17,14 @@ class AppState extends ChangeNotifier {
   final DeviceServices device;
   final SharedPreferences prefs;
 
-  AppState({required this.backend, required this.device, required this.prefs});
+  AppState({required this.backend, required this.device, required this.prefs, ProductLookup? lookup})
+    : lookup = lookup ?? ProductLookup();
+
+  /// Produktsuche im Internet (für Tests austauschbar).
+  final ProductLookup lookup;
+
+  /// Kamera-Scanner; in Tests ersetzt (null = echte Kamera).
+  Future<String?> Function(BuildContext context)? barcodeScanner;
 
   /// Fokus-Timer (eigener Notifier, damit nicht die ganze App jede Sekunde neu zeichnet).
   late final FocusTimer focus = FocusTimer(prefs: prefs, device: device, clock: () => clock());
@@ -280,25 +288,31 @@ class AppState extends ChangeNotifier {
     await backend.assign(c, i.id, to);
   }
 
-  Future<void> add(ListKind l, String text, {List<Member> assignees = const [], TodoScope scope = TodoScope.day}) async {
+  Future<void> add(
+    ListKind l,
+    String text, {
+    List<Member> assignees = const [],
+    TodoScope scope = TodoScope.day,
+  }) async {
     final sc = scope;
     final now = clock();
     final t = text.trim();
     final m = me, c = code;
     if (t.isEmpty || m == null || c == null) return;
     await backend.addItem(
-        c,
-        Item(
-          id: '',
-          list: l,
-          text: t,
-          createdBy: m.uid,
-          createdByName: m.name,
-          createdColor: m.color,
-          assignees: l == ListKind.todo ? assignees : const [],
-          scope: sc,
-          period: sc == TodoScope.day ? dayKey(now) : weekKey(now),
-        ));
+      c,
+      Item(
+        id: '',
+        list: l,
+        text: t,
+        createdBy: m.uid,
+        createdByName: m.name,
+        createdColor: m.color,
+        assignees: l == ListKind.todo ? assignees : const [],
+        scope: sc,
+        period: sc == TodoScope.day ? dayKey(now) : weekKey(now),
+      ),
+    );
   }
 
   /// Hakt ab bzw. nimmt den Haken raus. Bei ToDos zählt das Abhaken für die Medaillen der
@@ -348,6 +362,34 @@ class AppState extends ChangeNotifier {
   Future<void> resetAllMedals() async {
     for (final m in members.where((m) => m.solved != 0).toList()) {
       await resetMedals(m.uid);
+    }
+  }
+
+  // ---------- Barcode ----------
+
+  /// Name zum Barcode: was die Familie schon kennt, sonst aus der Produktdatenbank.
+  Future<String?> productFor(String barcode) async {
+    final c = code;
+    if (c != null) {
+      try {
+        final known = await backend.productName(c, barcode);
+        if (known != null && known.trim().isNotEmpty) return known;
+      } catch (e) {
+        debugPrint('Produkt-Gedächtnis: $e');
+      }
+    }
+    return lookup.name(barcode);
+  }
+
+  /// Gescanntes Produkt mit Anzahl eintragen und den Namen für die Familie merken.
+  Future<void> addScanned(String barcode, String name, int qty) async {
+    final c = code, n = name.trim();
+    if (c == null || n.isEmpty) return;
+    await add(ListKind.shop, withQuantity(qty, n));
+    try {
+      if (await backend.productName(c, barcode) != n) await backend.saveProduct(c, barcode, n);
+    } catch (e) {
+      debugPrint('Produkt merken: $e');
     }
   }
 

@@ -30,20 +30,27 @@ class Keys {
   static String notify(ListKind l) => 'notify_${l.id}';
   static const lastUpdateCheck = 'last_update_check';
   static const reminded = 'reminded_keys';
+  static const whatsNewSeen = 'neu_gesehen';
 }
 
 /// Welche Einträge sollen eine Mitteilung auslösen? Nur offene Einträge anderer, die nach dem
 /// Beitritt angelegt und noch nicht gemeldet wurden. Liefert die neuen Einträge.
-List<Item> itemsToNotify(List<Item> items, String myUid, Set<String> alreadyNotified, DateTime? joinedAt,
-        {Set<ListKind> enabled = const {ListKind.todo, ListKind.shop}}) =>
-    items
-        .where((i) =>
-            !i.done &&
-            i.createdBy != myUid &&
-            enabled.contains(i.list) &&
-            !alreadyNotified.contains(i.id) &&
-            (joinedAt == null || i.createdOrNow.isAfter(joinedAt)))
-        .toList();
+List<Item> itemsToNotify(
+  List<Item> items,
+  String myUid,
+  Set<String> alreadyNotified,
+  DateTime? joinedAt, {
+  Set<ListKind> enabled = const {ListKind.todo, ListKind.shop},
+}) => items
+    .where(
+      (i) =>
+          !i.done &&
+          i.createdBy != myUid &&
+          enabled.contains(i.list) &&
+          !alreadyNotified.contains(i.id) &&
+          (joinedAt == null || i.createdOrNow.isAfter(joinedAt)),
+    )
+    .toList();
 
 /// Gemeldete IDs merken (begrenzte Liste, damit nichts doppelt kommt – egal ob über Push oder Abgleich).
 Set<String> rememberNotified(Set<String> old, Iterable<String> ids, {int max = 300}) {
@@ -54,11 +61,12 @@ Set<String> rememberNotified(Set<String> old, Iterable<String> ids, {int max = 3
 /// Inhalt für das Widget: offene Einträge (neueste zuerst) mit Farbe der Person.
 String widgetJson(List<Item> items, ListKind list, {int max = 12, DateTime? now}) {
   final n = now ?? DateTime.now();
-  final open = (list == ListKind.todo
-          ? [...todosFor(items, TodoScope.day, n), ...todosFor(items, TodoScope.week, n)]
-          : sortedItems(items, list))
-      .where((i) => !i.done)
-      .take(max);
+  final open =
+      (list == ListKind.todo
+              ? [...todosFor(items, TodoScope.day, n), ...todosFor(items, TodoScope.week, n)]
+              : sortedItems(items, list))
+          .where((i) => !i.done)
+          .take(max);
   String label(Item i) {
     var t = i.assignees.isEmpty ? i.text : '${i.text} → ${i.assignees.map((m) => m.name).join(', ')}';
     if (i.list == ListKind.todo && i.scope == TodoScope.week) t = '$t (Woche)';
@@ -66,7 +74,7 @@ String widgetJson(List<Item> items, ListKind list, {int max = 12, DateTime? now}
   }
 
   return jsonEncode([
-    for (final i in open) {'t': label(i), 'c': i.createdColor}
+    for (final i in open) {'t': label(i), 'c': i.createdColor},
   ]);
 }
 
@@ -77,6 +85,7 @@ List<Item> remindersDue(List<Item> items, String myUid, Set<String> reminded, Da
 abstract class DeviceServices {
   Future<void> init();
   Future<void> requestPermission();
+
   /// [myUid]: für „hat dir ein ToDo gegeben“.
   Future<void> showNewItems(List<Item> items, {String? myUid});
   Future<void> updateWidgets(List<Item> items, {bool joined = true});
@@ -165,20 +174,24 @@ class AndroidDeviceServices implements DeviceServices {
     );
     await _notes
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(const AndroidNotificationChannel(
-          _channelId,
-          'Neue Einträge',
-          description: 'Neue ToDos und Einkaufswünsche der Familie',
-          importance: Importance.high,
-        ));
+        ?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            _channelId,
+            'Neue Einträge',
+            description: 'Neue ToDos und Einkaufswünsche der Familie',
+            importance: Importance.high,
+          ),
+        );
     await _notes
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(const AndroidNotificationChannel(
-          _focusChannel,
-          'Fokus-Timer',
-          description: 'Meldet, wenn die Fokus-Zeit um ist',
-          importance: Importance.max,
-        ));
+        ?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            _focusChannel,
+            'Fokus-Timer',
+            description: 'Meldet, wenn die Fokus-Zeit um ist',
+            importance: Importance.max,
+          ),
+        );
     tzdata.initializeTimeZones();
     _ready = true;
   }
@@ -200,9 +213,12 @@ class AndroidDeviceServices implements DeviceServices {
     for (final i in items) {
       await _notes.show(
         id: i.id.hashCode & 0x7fffffff,
-        title: notificationTitle(i.list, i.createdByName,
-            forMe: myUid != null && isAssignedTo(i, myUid),
-            forName: i.assignees.isEmpty ? null : joinNames(i.assignees.map((m) => m.name).toList())),
+        title: notificationTitle(
+          i.list,
+          i.createdByName,
+          forMe: myUid != null && isAssignedTo(i, myUid),
+          forName: i.assignees.isEmpty ? null : joinNames(i.assignees.map((m) => m.name).toList()),
+        ),
         body: i.text,
         payload: i.list.id,
         notificationDetails: NotificationDetails(
@@ -250,7 +266,9 @@ class AndroidDeviceServices implements DeviceServices {
       for (final l in ListKind.values) {
         await HomeWidget.saveWidgetData<String>('${l.id}_json', joined ? widgetJson(items, l) : '[]');
         await HomeWidget.saveWidgetData<String>(
-            '${l.id}_count', '${items.where((i) => i.list == l && !i.done).length}');
+          '${l.id}_count',
+          '${items.where((i) => i.list == l && !i.done).length}',
+        );
       }
       await HomeWidget.saveWidgetData<bool>('joined', joined);
       await HomeWidget.updateWidget(androidName: 'TodoWidgetProvider');
@@ -288,7 +306,9 @@ class AndroidDeviceServices implements DeviceServices {
         body: 'Stark durchgezogen! Zeit für eine Pause.',
         payload: 'todo',
         scheduledDate: tz.TZDateTime.from(at.toUtc(), tz.UTC),
-        androidScheduleMode: exact ? AndroidScheduleMode.exactAllowWhileIdle : AndroidScheduleMode.inexactAllowWhileIdle,
+        androidScheduleMode: exact
+            ? AndroidScheduleMode.exactAllowWhileIdle
+            : AndroidScheduleMode.inexactAllowWhileIdle,
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
             _focusChannel,
@@ -339,7 +359,7 @@ Future<void> syncInBackground() async {
   final joined = DateTime.tryParse(prefs.getString(Keys.joinedAt) ?? '');
   final enabled = {
     for (final l in ListKind.values)
-      if (prefs.getBool(Keys.notify(l)) ?? true) l
+      if (prefs.getBool(Keys.notify(l)) ?? true) l,
   };
   final fresh = itemsToNotify(items, uid, notified, joined, enabled: enabled);
   if (fresh.isNotEmpty) {
@@ -353,8 +373,7 @@ Future<void> syncInBackground() async {
   final due = remindersDue(items, uid, reminded, now);
   if (due.isNotEmpty) {
     await services.showReminders(due);
-    await prefs.setStringList(
-        Keys.reminded, rememberNotified(reminded, due.map((i) => reminderKey(i, now))).toList());
+    await prefs.setStringList(Keys.reminded, rememberNotified(reminded, due.map((i) => reminderKey(i, now))).toList());
   }
   await services.updateWidgets(items);
 }

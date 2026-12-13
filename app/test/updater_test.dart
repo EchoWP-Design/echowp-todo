@@ -7,13 +7,13 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 Map<String, dynamic> rel(String tag, {String name = 'EchoWP ToDo', bool apk = true}) => {
-      'tag_name': tag,
-      'name': name,
-      'html_url': 'https://github.com/x/$tag',
-      'assets': [
-        if (apk) {'name': 'EchoWP-ToDo.apk', 'browser_download_url': 'https://dl/$tag/EchoWP-ToDo.apk'}
-      ],
-    };
+  'tag_name': tag,
+  'name': name,
+  'html_url': 'https://github.com/x/$tag',
+  'assets': [
+    if (apk) {'name': 'EchoWP-ToDo.apk', 'browser_download_url': 'https://dl/$tag/EchoWP-ToDo.apk'},
+  ],
+};
 
 void main() {
   test('appVersion passt zur pubspec.yaml', () {
@@ -37,14 +37,15 @@ void main() {
     final client = MockClient((req) async {
       expect(req.url.path, '/repos/EchoWP-Design/echowp-todo/releases');
       return http.Response(
-          jsonEncode([
-            rel('v1.1.0-build-5'),
-            rel('v1.2.0-build-8', name: 'Testversion'),
-            rel('v1.1.1-build-6'),
-            rel('server-1.0'),
-            rel('v1.1.1-build-4', apk: false),
-          ]),
-          200);
+        jsonEncode([
+          rel('v1.1.0-build-5'),
+          rel('v1.2.0-build-8', name: 'Testversion'),
+          rel('v1.1.1-build-6'),
+          rel('server-1.0'),
+          rel('v1.1.1-build-4', apk: false),
+        ]),
+        200,
+      );
     });
     final r = await Updater(client: client).latest();
     expect(r!.tag, 'v1.1.1-build-6');
