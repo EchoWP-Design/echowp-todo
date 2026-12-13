@@ -61,6 +61,10 @@ def manifest(t: str) -> str:
 
 def gradle_kts(t: str) -> str:
     t = re.sub(r"minSdk\s*=\s*[^\n]+", "minSdk = 26", t)
+    # flutter_local_notifications 23 und androidx.core 1.19 verlangen compileSdk 37 (nur anheben, nie senken)
+    m = re.search(r"compileSdk\s*=\s*(\d+)", t)
+    if not m or int(m.group(1)) < 37:
+        t = re.sub(r"compileSdk\s*=\s*[^\n]+", "compileSdk = 37", t)
     # flutter_local_notifications braucht Java-8+-APIs auf älteren Geräten
     if "isCoreLibraryDesugaringEnabled" not in t:
         t = t.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
