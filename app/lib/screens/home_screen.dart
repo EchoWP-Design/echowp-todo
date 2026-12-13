@@ -201,6 +201,7 @@ class _AddSheetState extends State<AddSheet> {
   final ctl = TextEditingController();
   Set<String> who = {};
   TodoScope scope = TodoScope.day;
+  String? hint;
 
   @override
   void dispose() {
@@ -211,6 +212,10 @@ class _AddSheetState extends State<AddSheet> {
   Future<void> _submit({bool close = true}) async {
     final t = ctl.text.trim();
     if (t.isEmpty) return;
+    if (t == 'lernen') {
+      setState(() => hint = 'Bitte vorne eintragen, was gelernt werden soll.');
+      return;
+    }
     ctl.clear();
     await widget.onAdd(t, widget.members.where((m) => who.contains(m.uid)).toList(), scope);
     if (close && mounted) Navigator.pop(context);
@@ -237,6 +242,27 @@ class _AddSheetState extends State<AddSheet> {
             onSubmitted: (_) => _submit(close: todo),
           ),
           if (todo) ...[
+            const Text('Bausteine', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final (n, tpl) in todoTemplates.indexed)
+                ActionChip(
+                  key: Key('baustein_$n'),
+                  label: Text(tpl, style: const TextStyle(fontSize: 13)),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    final (text, cursor) = applyTemplate(tpl);
+                    ctl.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: cursor));
+                    setState(() => hint = tpl.contains(templateGap) ? 'Was soll gelernt werden? Vorne eintippen.' : null);
+                  },
+                ),
+            ]),
+            if (hint != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(hint!, style: const TextStyle(color: echoYellow, fontSize: 12)),
+              ),
+            const SizedBox(height: 10),
             const Text('Bis wann?', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
             Wrap(spacing: 8, children: [

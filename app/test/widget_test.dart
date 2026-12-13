@@ -267,4 +267,27 @@ void main() {
     expect(find.text('KW 51 · bis So. 20.12.'), findsOneWidget);
     expect(find.text('überfällig seit KW 50'), findsOneWidget);
   });
+
+  testWidgets('Baustein „… lernen“ antippen und Fach eintippen', (t) async {
+    phone(t);
+    final (st, _, _) = await makeState(joined: true);
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('neu')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Katze füttern'));
+    await t.pump();
+    expect(find.widgetWithText(TextField, 'Katze füttern'), findsOneWidget);
+    await t.tap(find.text('… lernen'));
+    await t.pump();
+    expect(find.text('Was soll gelernt werden? Vorne eintippen.'), findsOneWidget);
+    final field = t.widget<TextField>(find.byKey(const Key('eingabe')));
+    expect(field.controller!.text, ' lernen');
+    expect(field.controller!.selection.baseOffset, 0);
+    // Fach eintippen (wie die Tastatur an der Cursorposition)
+    field.controller!.value = const TextEditingValue(text: 'Mathe lernen');
+    await t.tap(find.byKey(const Key('hinzufuegen')));
+    await t.pumpAndSettle();
+    expect(st.items.single.text, 'Mathe lernen');
+  });
 }

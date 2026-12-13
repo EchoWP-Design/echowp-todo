@@ -197,4 +197,10 @@ void main() {
     expect(todosFor(items, TodoScope.day, now).map((i) => i.id).toSet(), {'heute', 'gestern_offen'});
     expect(todosFor(items, TodoScope.week, now).map((i) => i.id).toSet(), {'woche', 'vorwoche_offen'});
   });
+
+  test('Bausteine: fester Text und „… lernen“ mit Cursor vorne', () {
+    expect(todoTemplates.length, 10);
+    expect(applyTemplate('Katze füttern'), ('Katze füttern', 13));
+    expect(applyTemplate('… lernen'), (' lernen', 0));
+  });
 }

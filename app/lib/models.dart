@@ -346,3 +346,30 @@ List<Item> weekReminders(Iterable<Item> items, String myUid, DateTime now) {
 
 /// Schlüssel, damit pro ToDo und Woche nur einmal erinnert wird.
 String reminderKey(Item i, DateTime now) => 'r_${i.id}_${weekKey(now)}';
+
+// ---------- Bausteine für neue ToDos ----------
+
+/// Platzhalter im Baustein, der mit Freitext gefüllt wird.
+const templateGap = '…';
+
+const todoTemplates = <String>[
+  'Geschirrspüler ausräumen',
+  'Zimmer aufräumen',
+  'Geschirr runterbringen',
+  'Wäsche runterbringen',
+  'Wäsche hochnehmen',
+  'Katze füttern',
+  'Katze rauslassen',
+  'Holz nachlegen',
+  'Bitte melden!',
+  '$templateGap lernen',
+];
+
+/// Text und Cursorposition, wenn ein Baustein angetippt wird: bei „… lernen“ bleibt
+/// der Cursor vorne stehen, damit man das Fach direkt eintippen kann.
+(String, int) applyTemplate(String template) {
+  final gap = template.indexOf(templateGap);
+  if (gap < 0) return (template, template.length);
+  final text = template.replaceFirst('$templateGap ', '').replaceFirst(templateGap, '');
+  return (gap == 0 ? ' $text' : text, gap);
+}

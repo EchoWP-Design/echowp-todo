@@ -4,7 +4,7 @@
 
 Gemeinsame **ToDo-Liste** und **Einkaufsliste** für die ganze Familie – auf allen Android-Handys synchron.
 
-**Aktuelle Version: 1.3.0**
+**Aktuelle Version: 1.4.0**
 
 **Download:** [EchoWP-ToDo.apk](https://github.com/EchoWP-Design/echowp-todo/releases/latest/download/EchoWP-ToDo.apk)
 
@@ -16,6 +16,7 @@ Gemeinsame **ToDo-Liste** und **Einkaufsliste** für die ganze Familie – auf a
 | Farben | Jede Person hat eine eigene Farbe (Balken links am Eintrag, Punkt im Widget) |
 | Heute / Woche | ToDos für heute oder die aktuelle Kalenderwoche; ab Freitag rotes Warnzeichen, Samstag 10 Uhr Erinnerung an die zuständige Person |
 | Zuständig | ToDos an eine oder mehrere Personen geben („für Anna Ben“), Filter „Für mich“ |
+| Bausteine | Fertige ToDos per Antippen: Geschirrspüler ausräumen, Zimmer aufräumen, Katze füttern … und „… lernen“ mit eigenem Fach |
 | Wer war's? | „erstellt von …“ und beim Abhaken „gelöst von …“ / „gekauft von …“ |
 | Push | Mitteilung bei neuem ToDo oder Einkaufswunsch (nicht bei eigenen Einträgen) |
 | Plakette | Zahl am Reiter für neue Einträge, „NEU“-Markierung in der Liste |
@@ -37,6 +38,7 @@ GitHub-Secrets: `GOOGLE_SERVICES_JSON` (Inhalt der Firebase-Datei google-service
 
 ## Versionsverlauf
 
+- **1.4.0** – Bausteine beim Anlegen von ToDos (z. B. „Katze füttern“, „… lernen“ mit eigenem Fach).
 - **1.3.0** – Erster Reiter „Übersicht“: Heute und Diese Woche untereinander ohne Umschalten; ToDos an mehrere Personen vergeben.
 - **1.2.0** – ToDos für heute oder die aktuelle Kalenderwoche, rotes Warnzeichen ab Freitag, Erinnerung am Samstag ab 10 Uhr an die zuständige Person.
 - **1.1.0** – ToDos an Familienmitglieder vergeben („für Anna“, Filter „Für mich“, Mitteilung „hat dir ein ToDo gegeben“), neues App-Symbol mit Listen-Zeichen.
