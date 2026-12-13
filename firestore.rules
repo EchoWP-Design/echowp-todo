@@ -1,0 +1,43 @@
+rules_version = '2';
+
+// EchoWP ToDo: Jede Familie liegt unter /families/{Familiencode}.
+// Wer den (zufälligen, 10-stelligen) Familiencode kennt, darf beitreten.
+// Lesen und Schreiben der Listen nur für eingetragene Mitglieder.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(fid) {
+      return signedIn() && exists(/databases/$(database)/documents/families/$(fid)/members/$(request.auth.uid));
+    }
+
+    match /families/{fid} {
+      // Nur gezielter Abruf mit bekanntem Code, keine Liste aller Familien
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && fid.size() == 10 && request.resource.data.createdBy == request.auth.uid;
+      allow update, delete: if false;
+
+      match /members/{uid} {
+        allow read: if signedIn();
+        allow create, update: if signedIn() && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/families/$(fid))
+          && request.resource.data.name is string && request.resource.data.name.size() <= 20
+          && request.resource.data.color is int;
+        allow delete: if isMember(fid);
+      }
+
+      match /items/{iid} {
+        allow read, delete: if isMember(fid);
+        allow create: if isMember(fid)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.text is string && request.resource.data.text.size() <= 200;
+        allow update: if isMember(fid)
+          && request.resource.data.createdBy == resource.data.createdBy;
+      }
+    }
+  }
+}

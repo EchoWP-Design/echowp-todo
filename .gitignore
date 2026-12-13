@@ -1,0 +1,13 @@
+.dart_tool/
+build/
+app/android/
+app/ios/
+app/keystore/
+app/firebase_defines.json
+app/.flutter-plugins*
+app/pubspec_overrides.yaml
+google-services.json
+functions/node_modules/
+*.jks
+*.keystore
+.firebase/

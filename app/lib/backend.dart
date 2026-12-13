@@ -1,0 +1,257 @@
+/// Speicher- und Sync-Schicht. Die App spricht nur mit [Backend]; im Betrieb ist das Firebase
+/// (Firestore + anonyme Anmeldung + FCM-Themen), in Tests ein reiner Speicher-Ersatz.
+library;
+
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+
+import 'models.dart';
+
+abstract class Backend {
+  /// Meldet das Gerät an (ohne Konto) und liefert die Geräte-ID.
+  Future<String> signIn();
+  Future<bool> familyExists(String code);
+  Future<void> createFamily(String code, String uid);
+  Stream<List<Member>> members(String code);
+  Future<List<Member>> membersOnce(String code);
+  Future<void> saveMember(String code, Member me);
+  Future<void> removeMember(String code, String uid);
+  Stream<List<Item>> items(String code);
+  Future<List<Item>> itemsOnce(String code);
+  Future<void> addItem(String code, Item draft);
+  Future<void> editItem(String code, String id, String text);
+  Future<void> setDone(String code, String id, bool done, Member by);
+  Future<void> deleteItem(String code, String id);
+  Future<void> subscribePush(String code);
+  Future<void> unsubscribePush(String code);
+}
+
+/// Firebase-Konfiguration kommt beim Bauen aus dem GitHub-Secret GOOGLE_SERVICES_JSON
+/// (per --dart-define-from-file, siehe tool/firebase_defines.py).
+class FirebaseConfig {
+  static const apiKey = String.fromEnvironment('FB_API_KEY');
+  static const appId = String.fromEnvironment('FB_APP_ID');
+  static const senderId = String.fromEnvironment('FB_SENDER');
+  static const projectId = String.fromEnvironment('FB_PROJECT');
+  static const bucket = String.fromEnvironment('FB_BUCKET');
+
+  static bool get isSet => apiKey.isNotEmpty && appId.isNotEmpty && projectId.isNotEmpty;
+
+  static FirebaseOptions get options => const FirebaseOptions(
+        apiKey: apiKey,
+        appId: appId,
+        messagingSenderId: senderId,
+        projectId: projectId,
+        storageBucket: bucket == '' ? null : bucket,
+      );
+}
+
+/// Startet Firebase einmal pro Isolate (App, Hintergrund-Mitteilung, Hintergrund-Abgleich).
+Future<bool> ensureFirebase() async {
+  if (!FirebaseConfig.isSet) return false;
+  if (Firebase.apps.isEmpty) await Firebase.initializeApp(options: FirebaseConfig.options);
+  return true;
+}
+
+/// FCM-Thema einer Familie.
+String pushTopic(String code) => 'fam_$code';
+
+class FirebaseBackend implements Backend {
+  FirebaseFirestore get _db => FirebaseFirestore.instance;
+  DocumentReference<Map<String, dynamic>> _fam(String code) => _db.collection('families').doc(code);
+
+  @override
+  Future<String> signIn() async {
+    final auth = FirebaseAuth.instance;
+    final u = auth.currentUser ?? await auth.authStateChanges().first.timeout(const Duration(seconds: 3), onTimeout: () => null);
+    if (u != null) return u.uid;
+    final cred = await auth.signInAnonymously();
+    return cred.user!.uid;
+  }
+
+  @override
+  Future<bool> familyExists(String code) async => (await _fam(code).get()).exists;
+
+  @override
+  Future<void> createFamily(String code, String uid) =>
+      _fam(code).set({'createdBy': uid, 'createdAt': FieldValue.serverTimestamp()});
+
+  List<Member> _members(QuerySnapshot<Map<String, dynamic>> s) =>
+      s.docs.map((d) => Member.fromMap(d.id, d.data())).toList();
+
+  @override
+  Stream<List<Member>> members(String code) => _fam(code).collection('members').snapshots().map(_members);
+
+  @override
+  Future<List<Member>> membersOnce(String code) async => _members(await _fam(code).collection('members').get());
+
+  @override
+  Future<void> saveMember(String code, Member me) =>
+      _fam(code).collection('members').doc(me.uid).set({...me.toMap(), 'seen': FieldValue.serverTimestamp()});
+
+  @override
+  Future<void> removeMember(String code, String uid) => _fam(code).collection('members').doc(uid).delete();
+
+  List<Item> _items(QuerySnapshot<Map<String, dynamic>> s) =>
+      s.docs.map((d) => Item.fromMap(d.id, d.data())).toList();
+
+  @override
+  Stream<List<Item>> items(String code) => _fam(code).collection('items').snapshots().map(_items);
+
+  @override
+  Future<List<Item>> itemsOnce(String code) async => _items(await _fam(code).collection('items').get());
+
+  @override
+  Future<void> addItem(String code, Item draft) =>
+      _fam(code).collection('items').add({...draft.toNewMap(), 'createdAt': FieldValue.serverTimestamp()});
+
+  @override
+  Future<void> editItem(String code, String id, String text) =>
+      _fam(code).collection('items').doc(id).update({'text': text});
+
+  @override
+  Future<void> setDone(String code, String id, bool done, Member by) =>
+      _fam(code).collection('items').doc(id).update(done
+          ? {
+              'done': true,
+              'doneBy': by.uid,
+              'doneByName': by.name,
+              'doneColor': by.color,
+              'doneAt': FieldValue.serverTimestamp(),
+            }
+          : {'done': false, 'doneBy': null, 'doneByName': null, 'doneColor': null, 'doneAt': null});
+
+  @override
+  Future<void> deleteItem(String code, String id) => _fam(code).collection('items').doc(id).delete();
+
+  @override
+  Future<void> subscribePush(String code) => FirebaseMessaging.instance.subscribeToTopic(pushTopic(code));
+
+  @override
+  Future<void> unsubscribePush(String code) => FirebaseMessaging.instance.unsubscribeFromTopic(pushTopic(code));
+}
+
+/// Speicher-Ersatz ohne Netz: für Tests und die Vorschau ohne Firebase-Konfiguration.
+class MemoryBackend implements Backend {
+  final String uid;
+  final _families = <String>{};
+  final _members = <String, Map<String, Member>>{};
+  final _items = <String, Map<String, Item>>{};
+  final _memberCtl = StreamController<String>.broadcast();
+  final _itemCtl = StreamController<String>.broadcast();
+  final subscribed = <String>{};
+  var _next = 0;
+
+  MemoryBackend({this.uid = 'ich'});
+
+  @override
+  Future<String> signIn() async => uid;
+
+  @override
+  Future<bool> familyExists(String code) async => _families.contains(code);
+
+  @override
+  Future<void> createFamily(String code, String uid) async => _families.add(code);
+
+  List<Member> _m(String code) => (_members[code] ?? {}).values.toList();
+  List<Item> _i(String code) => (_items[code] ?? {}).values.toList();
+
+  Stream<T> _watch<T>(StreamController<String> ctl, String code, T Function() read) {
+    late StreamController<T> out;
+    StreamSubscription<String>? sub;
+    out = StreamController<T>(
+      onListen: () {
+        out.add(read());
+        sub = ctl.stream.where((c) => c == code).listen((_) => out.add(read()));
+      },
+      onCancel: () => sub?.cancel(),
+    );
+    return out.stream;
+  }
+
+  @override
+  Stream<List<Member>> members(String code) => _watch(_memberCtl, code, () => _m(code));
+
+  @override
+  Future<List<Member>> membersOnce(String code) async => _m(code);
+
+  @override
+  Future<void> saveMember(String code, Member me) async {
+    (_members[code] ??= {})[me.uid] = me;
+    _memberCtl.add(code);
+  }
+
+  @override
+  Future<void> removeMember(String code, String uid) async {
+    _members[code]?.remove(uid);
+    _memberCtl.add(code);
+  }
+
+  @override
+  Stream<List<Item>> items(String code) => _watch(_itemCtl, code, () => _i(code));
+
+  @override
+  Future<List<Item>> itemsOnce(String code) async => _i(code);
+
+  /// Für Tests: Eintrag mit fester Zeit, z. B. von einem anderen Familienmitglied.
+  void put(String code, Item item) {
+    (_items[code] ??= {})[item.id] = item;
+    _itemCtl.add(code);
+  }
+
+  @override
+  Future<void> addItem(String code, Item d) async => put(
+      code,
+      Item(
+        id: 'i${_next++}',
+        list: d.list,
+        text: d.text,
+        createdBy: d.createdBy,
+        createdByName: d.createdByName,
+        createdColor: d.createdColor,
+        createdAt: DateTime.now(),
+      ));
+
+  Item _copy(Item o, {String? text, bool? done, Member? by}) => Item(
+        id: o.id,
+        list: o.list,
+        text: text ?? o.text,
+        createdBy: o.createdBy,
+        createdByName: o.createdByName,
+        createdColor: o.createdColor,
+        createdAt: o.createdAt,
+        done: done ?? o.done,
+        doneBy: done == null ? o.doneBy : (done ? by?.uid : null),
+        doneByName: done == null ? o.doneByName : (done ? by?.name : null),
+        doneColor: done == null ? o.doneColor : (done ? by?.color : null),
+        doneAt: done == null ? o.doneAt : (done ? DateTime.now() : null),
+      );
+
+  @override
+  Future<void> editItem(String code, String id, String text) async {
+    final o = _items[code]?[id];
+    if (o != null) put(code, _copy(o, text: text));
+  }
+
+  @override
+  Future<void> setDone(String code, String id, bool done, Member by) async {
+    final o = _items[code]?[id];
+    if (o != null) put(code, _copy(o, done: done, by: by));
+  }
+
+  @override
+  Future<void> deleteItem(String code, String id) async {
+    _items[code]?.remove(id);
+    _itemCtl.add(code);
+  }
+
+  @override
+  Future<void> subscribePush(String code) async => subscribed.add(code);
+
+  @override
+  Future<void> unsubscribePush(String code) async => subscribed.remove(code);
+}

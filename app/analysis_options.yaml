@@ -1,0 +1,3 @@
+# Bewusst ohne flutter_lints; Standardregeln von Dart.
+analyzer:
+  exclude: [build/**]

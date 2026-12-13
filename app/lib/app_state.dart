@@ -1,0 +1,289 @@
+/// Zustand der App: Familie, Mitglieder, Einträge, Plaketten.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'backend.dart';
+import 'models.dart';
+import 'services.dart';
+
+class AppState extends ChangeNotifier {
+  final Backend backend;
+  final DeviceServices device;
+  final SharedPreferences prefs;
+
+  AppState({required this.backend, required this.device, required this.prefs});
+
+  String? uid;
+  String? code;
+  List<Member> members = const [];
+  List<Item> items = const [];
+  bool loading = true;
+
+  /// Gerade gegründete Familie: Startseite zeigt einmal den Code zum Teilen.
+  String? justCreated;
+  String? error;
+
+  /// Aktuell sichtbarer Reiter (für „gesehen“ und Plaketten).
+  ListKind current = ListKind.todo;
+  bool _foreground = true;
+
+  /// Einträge, die beim Öffnen des Reiters neu waren (Markierung „NEU“ bis zum nächsten Öffnen).
+  final Map<ListKind, DateTime?> _prevSeen = {};
+
+  StreamSubscription<List<Member>>? _memberSub;
+  StreamSubscription<List<Item>>? _itemSub;
+
+  bool get joined => code != null && me != null;
+
+  Member? get me {
+    final u = uid;
+    if (u == null) return null;
+    for (final m in members) {
+      if (m.uid == u) return m;
+    }
+    // Noch nicht vom Server zurück: lokale Angaben verwenden.
+    final n = prefs.getString(Keys.name);
+    final c = prefs.getInt(Keys.color);
+    return (code != null && n != null && c != null) ? Member(uid: u, name: n, color: c) : null;
+  }
+
+  Member? memberById(String id) {
+    for (final m in members) {
+      if (m.uid == id) return m;
+    }
+    return null;
+  }
+
+  /// Farbe einer Person: aktuelle Farbe aus der Mitgliederliste, sonst die beim Eintrag gespeicherte.
+  int colorOf(String uid, int fallback) => memberById(uid)?.color ?? fallback;
+
+  DateTime? lastSeen(ListKind l) => DateTime.tryParse(prefs.getString(Keys.seen(l)) ?? '');
+
+  int badge(ListKind l) => (uid == null || (l == current && _foreground)) ? 0 : newCount(items, l, uid!, lastSeen(l));
+
+  bool isNew(Item i) {
+    final prev = _prevSeen[i.list];
+    return !i.done && i.createdBy != uid && prev != null && i.createdOrNow.isAfter(prev);
+  }
+
+  bool notifyEnabled(ListKind l) => prefs.getBool(Keys.notify(l)) ?? true;
+
+  Future<void> setNotify(ListKind l, bool on) async {
+    await prefs.setBool(Keys.notify(l), on);
+    notifyListeners();
+  }
+
+  List<Item> listItems(ListKind l) => sortedItems(items, l);
+
+  Future<void> start() async {
+    try {
+      await device.init();
+      uid = await backend.signIn();
+      await prefs.setString(Keys.uid, uid!);
+      code = prefs.getString(Keys.code);
+      if (code != null) await _listen();
+    } catch (e) {
+      error = 'Verbindung fehlgeschlagen: $e';
+    }
+    loading = false;
+    notifyListeners();
+  }
+
+  Future<void> _listen() async {
+    await _memberSub?.cancel();
+    await _itemSub?.cancel();
+    final c = code!;
+    _memberSub = backend.members(c).listen((m) {
+      members = m;
+      notifyListeners();
+    }, onError: (Object e) => _fail(e));
+    _itemSub = backend.items(c).listen(_onItems, onError: (Object e) => _fail(e));
+    _markSeen(current);
+  }
+
+  void _fail(Object e) {
+    error = 'Sync-Fehler: $e';
+    notifyListeners();
+  }
+
+  void _onItems(List<Item> list) {
+    items = list;
+    error = null;
+    // Was die App gerade zeigt, gilt als gesehen und braucht keine Mitteilung mehr.
+    final notified = (prefs.getStringList(Keys.notified) ?? const []).toSet();
+    final fresh = itemsToNotify(list, uid ?? '', notified, DateTime.tryParse(prefs.getString(Keys.joinedAt) ?? ''));
+    if (fresh.isNotEmpty) {
+      if (!_foreground) {
+        device.showNewItems(fresh.where((i) => notifyEnabled(i.list)).toList());
+      }
+      prefs.setStringList(Keys.notified, rememberNotified(notified, fresh.map((i) => i.id)).toList());
+    }
+    if (_foreground) _markSeen(current, keepPrev: true);
+    device.updateWidgets(list);
+    notifyListeners();
+  }
+
+  void _markSeen(ListKind l, {bool keepPrev = false}) {
+    if (!keepPrev || !_prevSeen.containsKey(l)) _prevSeen[l] = lastSeen(l);
+    prefs.setString(Keys.seen(l), DateTime.now().toIso8601String());
+  }
+
+  void selectTab(ListKind l) {
+    if (l == current) return;
+    current = l;
+    _markSeen(l);
+    notifyListeners();
+  }
+
+  void setForeground(bool fg) {
+    if (fg == _foreground) return;
+    _foreground = fg;
+    if (fg) _markSeen(current);
+    notifyListeners();
+  }
+
+  // ---------- Familie ----------
+
+  /// Neue Familie gründen; liefert den Familiencode.
+  Future<String> createFamily(String name, int color) async {
+    final u = uid ?? await backend.signIn();
+    uid = u;
+    String c;
+    var tries = 0;
+    do {
+      c = newFamilyCode();
+    } while (await backend.familyExists(c) && ++tries < 5);
+    await backend.createFamily(c, u);
+    justCreated = c;
+    await _enter(c, name, color);
+    return c;
+  }
+
+  /// Prüft einen Code und liefert die vorhandenen Mitglieder (für die Farbwahl), sonst `null`.
+  Future<List<Member>?> checkCode(String input) async {
+    final c = normalizeCode(input);
+    if (!isValidCode(c)) return null;
+    uid ??= await backend.signIn();
+    if (!await backend.familyExists(c)) return null;
+    return backend.membersOnce(c);
+  }
+
+  Future<void> joinFamily(String input, String name, int color) => _enter(normalizeCode(input), name, color);
+
+  Future<void> _enter(String c, String name, int color) async {
+    final u = uid ?? await backend.signIn();
+    uid = u;
+    final me = Member(uid: u, name: name.trim(), color: color);
+    await backend.saveMember(c, me);
+    code = c;
+    await prefs.setString(Keys.code, c);
+    await prefs.setString(Keys.name, me.name);
+    await prefs.setInt(Keys.color, color);
+    await prefs.setString(Keys.joinedAt, DateTime.now().toIso8601String());
+    for (final l in ListKind.values) {
+      await prefs.setString(Keys.seen(l), DateTime.now().toIso8601String());
+    }
+    members = [...members.where((m) => m.uid != u), me];
+    notifyListeners();
+    await _listen();
+    try {
+      await device.requestPermission();
+      await backend.subscribePush(c);
+      await device.startBackgroundSync();
+    } catch (e) {
+      debugPrint('Push-Anmeldung: $e');
+    }
+  }
+
+  Future<void> updateMe(String name, int color) async {
+    final c = code, u = uid;
+    if (c == null || u == null) return;
+    final me = Member(uid: u, name: name.trim(), color: color);
+    await prefs.setString(Keys.name, me.name);
+    await prefs.setInt(Keys.color, color);
+    members = [...members.where((m) => m.uid != u), me];
+    notifyListeners();
+    await backend.saveMember(c, me);
+  }
+
+  Future<void> leaveFamily() async {
+    final c = code, u = uid;
+    if (c == null) return;
+    unawaited(_memberSub?.cancel());
+    unawaited(_itemSub?.cancel());
+    _memberSub = null;
+    _itemSub = null;
+    try {
+      await backend.unsubscribePush(c);
+      if (u != null) await backend.removeMember(c, u);
+    } catch (e) {
+      debugPrint('Austritt: $e');
+    }
+    await device.stopBackgroundSync();
+    for (final k in [Keys.code, Keys.joinedAt, Keys.notified]) {
+      await prefs.remove(k);
+    }
+    code = null;
+    members = const [];
+    items = const [];
+    await device.updateWidgets(const [], joined: false);
+    notifyListeners();
+  }
+
+  // ---------- Einträge ----------
+
+  Future<void> add(ListKind l, String text) async {
+    final t = text.trim();
+    final m = me, c = code;
+    if (t.isEmpty || m == null || c == null) return;
+    await backend.addItem(
+        c,
+        Item(
+          id: '',
+          list: l,
+          text: t,
+          createdBy: m.uid,
+          createdByName: m.name,
+          createdColor: m.color,
+        ));
+  }
+
+  Future<void> toggle(Item i) async {
+    final m = me, c = code;
+    if (m == null || c == null) return;
+    await backend.setDone(c, i.id, !i.done, m);
+  }
+
+  Future<void> edit(Item i, String text) async {
+    final c = code;
+    if (c == null || text.trim().isEmpty) return;
+    await backend.editItem(c, i.id, text.trim());
+  }
+
+  Future<void> delete(Item i) async {
+    final c = code;
+    if (c == null) return;
+    await backend.deleteItem(c, i.id);
+  }
+
+  Future<int> deleteDone(ListKind l) async {
+    final c = code;
+    if (c == null) return 0;
+    final done = items.where((i) => i.list == l && i.done).toList();
+    for (final i in done) {
+      await backend.deleteItem(c, i.id);
+    }
+    return done.length;
+  }
+
+  @override
+  void dispose() {
+    _memberSub?.cancel();
+    _itemSub?.cancel();
+    super.dispose();
+  }
+}

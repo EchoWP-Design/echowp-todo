@@ -1,0 +1,42 @@
+![EchoWP](branding/echowp-banner.png)
+
+# EchoWP ToDo
+
+Gemeinsame **ToDo-Liste** und **Einkaufsliste** für die ganze Familie – auf allen Android-Handys synchron.
+
+**Aktuelle Version: 1.0.0**
+
+**Download:** [EchoWP-ToDo.apk](https://github.com/EchoWP-Design/echowp-todo/releases/latest/download/EchoWP-ToDo.apk)
+
+## Funktionen
+
+| | |
+|---|---|
+| Zwei Reiter | ToDo und Einkaufsliste |
+| Farben | Jede Person hat eine eigene Farbe (Balken links am Eintrag, Punkt im Widget) |
+| Wer war's? | „erstellt von …“ und beim Abhaken „gelöst von …“ / „gekauft von …“ |
+| Push | Mitteilung bei neuem ToDo oder Einkaufswunsch (nicht bei eigenen Einträgen) |
+| Plakette | Zahl am Reiter für neue Einträge, „NEU“-Markierung in der Liste |
+| Widgets | „EchoWP ToDo – Aufgaben“ und „EchoWP ToDo – Einkauf“ für den Startbildschirm, mit +-Knopf |
+| Updates | Einstellungen → „Nach Update suchen“ (wie bei den anderen EchoWP-Apps) |
+| Einfach | Kein Konto, kein Passwort: Familie gründen, Code an die anderen schicken, fertig |
+
+Bedienung: Antippen = abhaken, lange drücken = ändern/löschen, nach links wischen = löschen.
+
+## Technik
+
+- `app/` – Flutter-App (Android). Plattformordner entsteht im Build (`flutter create` + `tool/patch_platforms.py`).
+- `app/tool/android/` – Startbildschirm-Widgets (Kotlin + XML).
+- `functions/` – Firebase Cloud Function: schickt bei neuem Eintrag eine Push-Nachricht an die Familie.
+- `firestore.rules` – Zugriffsregeln: nur Familienmitglieder lesen und schreiben.
+- `.github/workflows/android.yml` – Tests, APK-Bau, Release.
+
+GitHub-Secrets: `GOOGLE_SERVICES_JSON` (Inhalt der Firebase-Datei google-services.json), `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`.
+
+## Versionsverlauf
+
+- **1.0.0** – Erste Version: ToDo + Einkauf, Farben, Push, Plaketten, Widgets, Update-Funktion.
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE). Schrift Inter: SIL Open Font License.
