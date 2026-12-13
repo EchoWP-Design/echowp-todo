@@ -24,6 +24,7 @@ abstract class Backend {
   Future<List<Item>> itemsOnce(String code);
   Future<void> addItem(String code, Item draft);
   Future<void> editItem(String code, String id, String text);
+  Future<void> assign(String code, String id, Member? to);
   Future<void> setDone(String code, String id, bool done, Member by);
   Future<void> deleteItem(String code, String id);
   Future<void> subscribePush(String code);
@@ -112,6 +113,10 @@ class FirebaseBackend implements Backend {
   @override
   Future<void> editItem(String code, String id, String text) =>
       _fam(code).collection('items').doc(id).update({'text': text});
+
+  @override
+  Future<void> assign(String code, String id, Member? to) => _fam(code).collection('items').doc(id).update(
+      {'assignedTo': to?.uid, 'assignedName': to?.name, 'assignedColor': to?.color});
 
   @override
   Future<void> setDone(String code, String id, bool done, Member by) =>
@@ -214,9 +219,12 @@ class MemoryBackend implements Backend {
         createdByName: d.createdByName,
         createdColor: d.createdColor,
         createdAt: DateTime.now(),
+        assignedTo: d.assignedTo,
+        assignedName: d.assignedName,
+        assignedColor: d.assignedColor,
       ));
 
-  Item _copy(Item o, {String? text, bool? done, Member? by}) => Item(
+  Item _copy(Item o, {String? text, bool? done, Member? by, bool reassign = false, Member? to}) => Item(
         id: o.id,
         list: o.list,
         text: text ?? o.text,
@@ -229,7 +237,16 @@ class MemoryBackend implements Backend {
         doneByName: done == null ? o.doneByName : (done ? by?.name : null),
         doneColor: done == null ? o.doneColor : (done ? by?.color : null),
         doneAt: done == null ? o.doneAt : (done ? DateTime.now() : null),
+        assignedTo: reassign ? to?.uid : o.assignedTo,
+        assignedName: reassign ? to?.name : o.assignedName,
+        assignedColor: reassign ? to?.color : o.assignedColor,
       );
+
+  @override
+  Future<void> assign(String code, String id, Member? to) async {
+    final o = _items[code]?[id];
+    if (o != null) put(code, _copy(o, reassign: true, to: to));
+  }
 
   @override
   Future<void> editItem(String code, String id, String text) async {

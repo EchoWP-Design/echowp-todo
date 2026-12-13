@@ -118,7 +118,7 @@ class AppState extends ChangeNotifier {
     final fresh = itemsToNotify(list, uid ?? '', notified, DateTime.tryParse(prefs.getString(Keys.joinedAt) ?? ''));
     if (fresh.isNotEmpty) {
       if (!_foreground) {
-        device.showNewItems(fresh.where((i) => notifyEnabled(i.list)).toList());
+        device.showNewItems(fresh.where((i) => notifyEnabled(i.list)).toList(), myUid: uid);
       }
       prefs.setStringList(Keys.notified, rememberNotified(notified, fresh.map((i) => i.id)).toList());
     }
@@ -236,7 +236,26 @@ class AppState extends ChangeNotifier {
 
   // ---------- Einträge ----------
 
-  Future<void> add(ListKind l, String text) async {
+  /// ToDo-Filter „Für mich“ (mir zugewiesen oder für alle).
+  bool onlyMine = false;
+
+  void setOnlyMine(bool v) {
+    onlyMine = v;
+    notifyListeners();
+  }
+
+  List<Item> visibleItems(ListKind l) {
+    final all = listItems(l);
+    return (l == ListKind.todo && onlyMine && uid != null) ? all.where((i) => isForMe(i, uid!)).toList() : all;
+  }
+
+  Future<void> assign(Item i, Member? to) async {
+    final c = code;
+    if (c == null) return;
+    await backend.assign(c, i.id, to);
+  }
+
+  Future<void> add(ListKind l, String text, {Member? assignee}) async {
     final t = text.trim();
     final m = me, c = code;
     if (t.isEmpty || m == null || c == null) return;
@@ -249,6 +268,9 @@ class AppState extends ChangeNotifier {
           createdBy: m.uid,
           createdByName: m.name,
           createdColor: m.color,
+          assignedTo: l == ListKind.todo ? assignee?.uid : null,
+          assignedName: l == ListKind.todo ? assignee?.name : null,
+          assignedColor: l == ListKind.todo ? assignee?.color : null,
         ));
   }
 

@@ -61,6 +61,11 @@ class Item {
   final int? doneColor;
   final DateTime? doneAt;
 
+  /// Zuständige Person (nur ToDo); `null` = für alle.
+  final String? assignedTo;
+  final String? assignedName;
+  final int? assignedColor;
+
   const Item({
     required this.id,
     required this.list,
@@ -74,6 +79,9 @@ class Item {
     this.doneByName,
     this.doneColor,
     this.doneAt,
+    this.assignedTo,
+    this.assignedName,
+    this.assignedColor,
   });
 
   /// Felder für das Anlegen (Zeitstempel setzt das Backend).
@@ -84,6 +92,11 @@ class Item {
         'createdByName': createdByName,
         'createdColor': createdColor,
         'done': false,
+        if (assignedTo != null) ...{
+          'assignedTo': assignedTo,
+          'assignedName': assignedName,
+          'assignedColor': assignedColor,
+        },
       };
 
   static Item fromMap(String id, Map<String, dynamic> m) => Item(
@@ -99,6 +112,9 @@ class Item {
         doneByName: m['doneByName'] as String?,
         doneColor: (m['doneColor'] as num?)?.toInt(),
         doneAt: asDate(m['doneAt']),
+        assignedTo: m['assignedTo'] as String?,
+        assignedName: m['assignedName'] as String?,
+        assignedColor: (m['assignedColor'] as num?)?.toInt(),
       );
 
   /// Ein Eintrag ohne Server-Zeit gilt als „gerade eben“.
@@ -184,5 +200,12 @@ int suggestColor(Iterable<Member> members) {
 }
 
 /// Text für Mitteilung und Widget, z. B. „Neues ToDo von Anna“.
-String notificationTitle(ListKind list, String byName) =>
-    list == ListKind.todo ? 'Neues ToDo von $byName' : '$byName braucht etwas vom Einkauf';
+String notificationTitle(ListKind list, String byName, {bool forMe = false, String? forName}) {
+  if (list == ListKind.shop) return '$byName braucht etwas vom Einkauf';
+  if (forMe) return '$byName hat dir ein ToDo gegeben';
+  if (forName != null) return 'Neues ToDo von $byName für $forName';
+  return 'Neues ToDo von $byName';
+}
+
+/// Filter „Für mich“: mir zugewiesen oder für alle.
+bool isForMe(Item i, String myUid) => i.assignedTo == null || i.assignedTo == myUid;

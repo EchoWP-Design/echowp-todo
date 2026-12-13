@@ -174,14 +174,22 @@ Future<void> showAddSheet(BuildContext context, ListKind list) {
     context: context,
     isScrollControlled: true,
     backgroundColor: echoSurface,
-    builder: (ctx) => AddSheet(list: list, onAdd: (t) => st.add(list, t)),
+    builder: (ctx) => AddSheet(
+      list: list,
+      members: st.members,
+      myUid: st.uid,
+      onAdd: (t, who) => st.add(list, t, assignee: who),
+    ),
   );
 }
 
 class AddSheet extends StatefulWidget {
   final ListKind list;
-  final Future<void> Function(String text) onAdd;
-  const AddSheet({super.key, required this.list, required this.onAdd});
+  final List<Member> members;
+  final String? myUid;
+  final Future<void> Function(String text, Member? assignee) onAdd;
+  const AddSheet(
+      {super.key, required this.list, required this.onAdd, this.members = const [], this.myUid});
 
   @override
   State<AddSheet> createState() => _AddSheetState();
@@ -189,6 +197,7 @@ class AddSheet extends StatefulWidget {
 
 class _AddSheetState extends State<AddSheet> {
   final ctl = TextEditingController();
+  Member? assignee;
 
   @override
   void dispose() {
@@ -200,7 +209,7 @@ class _AddSheetState extends State<AddSheet> {
     final t = ctl.text.trim();
     if (t.isEmpty) return;
     ctl.clear();
-    await widget.onAdd(t);
+    await widget.onAdd(t, assignee);
     if (close && mounted) Navigator.pop(context);
   }
 
@@ -223,6 +232,16 @@ class _AddSheetState extends State<AddSheet> {
           textInputAction: todo ? TextInputAction.done : TextInputAction.next,
           onSubmitted: (_) => _submit(close: todo),
         ),
+        if (todo && widget.members.length > 1) ...[
+          const Text('Für wen?', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          AssigneeChips(
+            members: widget.members,
+            myUid: widget.myUid,
+            selected: assignee?.uid,
+            onChanged: (m) => setState(() => assignee = m),
+          ),
+        ],
         const SizedBox(height: 8),
         Row(children: [
           if (!todo)
@@ -243,9 +262,38 @@ class ListPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
-    final items = st.listItems(list);
+    final items = st.visibleItems(list);
     final open = items.where((i) => !i.done).length;
     final done = items.length - open;
+    final filter = list == ListKind.todo && st.members.length > 1
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Row(children: [
+              ChoiceChip(
+                key: const Key('filter_alle'),
+                label: const Text('Alle'),
+                selected: !st.onlyMine,
+                onSelected: (_) => st.setOnlyMine(false),
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                key: const Key('filter_mich'),
+                label: const Text('Für mich'),
+                selected: st.onlyMine,
+                onSelected: (_) => st.setOnlyMine(true),
+              ),
+            ]),
+          )
+        : null;
+    if (items.isEmpty && filter != null && st.listItems(list).isNotEmpty) {
+      return ListView(children: [
+        filter,
+        const Padding(
+          padding: EdgeInsets.all(32),
+          child: Center(child: Text('Nichts für dich zu tun. Herrlich!', style: TextStyle(color: echoMuted, fontSize: 16))),
+        ),
+      ]);
+    }
     if (items.isEmpty) {
       return Center(
         child: Padding(
@@ -262,6 +310,7 @@ class ListPage extends StatelessWidget {
       );
     }
     return ListView(padding: const EdgeInsets.only(bottom: 96), children: [
+      if (filter != null) filter,
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 4, 8, 4),
         child: Row(children: [
@@ -301,6 +350,9 @@ class ItemTile extends StatelessWidget {
     final solver = i.doneBy == null ? i.doneByName : (st.memberById(i.doneBy!)?.name ?? i.doneByName);
     final solverColor = i.doneBy == null ? i.doneColor : st.colorOf(i.doneBy!, i.doneColor ?? 0xFF9A9A9A);
     final isNew = st.isNew(i);
+    final assignee = i.assignedTo == null ? null : st.memberById(i.assignedTo!);
+    final assignedName = assignee?.name ?? i.assignedName;
+    final assignedColor = assignee?.color ?? i.assignedColor ?? 0xFF9A9A9A;
 
     return Dismissible(
       key: ValueKey('wisch_${i.id}'),
@@ -357,6 +409,19 @@ class ItemTile extends StatelessWidget {
                             ),
                           ],
                         ]),
+                        if (assignedName != null) ...[
+                          const SizedBox(height: 3),
+                          Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.person, size: 14, color: Color(assignedColor)),
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(i.assignedTo == st.uid ? 'für dich' : 'für $assignedName',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      color: Color(assignedColor), fontSize: 13, fontWeight: FontWeight.w900)),
+                            ),
+                          ]),
+                        ],
                         const SizedBox(height: 3),
                         Text.rich(
                           TextSpan(children: [
@@ -391,28 +456,106 @@ class ItemTile extends StatelessWidget {
   }
 
   Future<void> _editDialog(BuildContext context, AppState st, Item i) async {
-    final ctl = TextEditingController(text: i.text);
-    final r = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: echoSurface,
-        title: const Text('Eintrag ändern'),
-        content: TextField(controller: ctl, autofocus: true, maxLength: 120),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, '__loeschen__'),
-            child: const Text('Löschen', style: TextStyle(color: Color(0xFFFF5A5F))),
-          ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctl.text), child: const Text('Speichern')),
-        ],
-      ),
-    );
-    ctl.dispose();
-    if (r == '__loeschen__') {
+    final r = await showDialog<_EditResult>(context: context, builder: (ctx) => _EditDialog(item: i, st: st));
+    if (r == null) return;
+    if (r.delete) {
       await st.delete(i);
-    } else if (r != null && r.trim().isNotEmpty && r.trim() != i.text) {
-      await st.edit(i, r);
+      return;
     }
+    if (r.text.trim().isNotEmpty && r.text.trim() != i.text) await st.edit(i, r.text);
+    if (i.list == ListKind.todo && r.assignee?.uid != i.assignedTo) await st.assign(i, r.assignee);
+  }
+}
+
+class _EditResult {
+  final String text;
+  final Member? assignee;
+  final bool delete;
+  const _EditResult(this.text, this.assignee, {this.delete = false});
+}
+
+class _EditDialog extends StatefulWidget {
+  final Item item;
+  final AppState st;
+  const _EditDialog({required this.item, required this.st});
+
+  @override
+  State<_EditDialog> createState() => _EditDialogState();
+}
+
+class _EditDialogState extends State<_EditDialog> {
+  late final TextEditingController ctl = TextEditingController(text: widget.item.text);
+  late Member? assignee = widget.item.assignedTo == null ? null : widget.st.memberById(widget.item.assignedTo!);
+
+  @override
+  void dispose() {
+    ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final todo = widget.item.list == ListKind.todo;
+    return AlertDialog(
+      backgroundColor: echoSurface,
+      title: const Text('Eintrag ändern'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        TextField(key: const Key('aendern_text'), controller: ctl, autofocus: true, maxLength: 120),
+        if (todo && widget.st.members.length > 1) ...[
+          const Text('Für wen?', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          AssigneeChips(
+            members: widget.st.members,
+            myUid: widget.st.uid,
+            selected: assignee?.uid,
+            onChanged: (m) => setState(() => assignee = m),
+          ),
+        ],
+      ]),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, _EditResult('', null, delete: true)),
+          child: const Text('Löschen', style: TextStyle(color: Color(0xFFFF5A5F))),
+        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+        FilledButton(
+          key: const Key('aendern_speichern'),
+          onPressed: () => Navigator.pop(context, _EditResult(ctl.text, assignee)),
+          child: const Text('Speichern'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Auswahl „Für alle“ oder eine Person der Familie.
+class AssigneeChips extends StatelessWidget {
+  final List<Member> members;
+  final String? myUid;
+  final String? selected;
+  final ValueChanged<Member?> onChanged;
+  const AssigneeChips(
+      {super.key, required this.members, required this.selected, required this.onChanged, this.myUid});
+
+  @override
+  Widget build(BuildContext context) {
+    final sorted = [...members]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return Wrap(spacing: 8, runSpacing: 6, children: [
+      ChoiceChip(
+        key: const Key('fuer_alle'),
+        label: const Text('Alle'),
+        selected: selected == null,
+        onSelected: (_) => onChanged(null),
+      ),
+      for (final m in sorted)
+        ChoiceChip(
+          key: Key('fuer_${m.uid}'),
+          avatar: CircleAvatar(backgroundColor: Color(m.color), radius: 7),
+          label: Text(m.uid == myUid ? '${m.name} (ich)' : m.name),
+          selected: selected == m.uid,
+          selectedColor: Color(m.color).withValues(alpha: 0.35),
+          onSelected: (_) => onChanged(m),
+        ),
+    ]);
   }
 }

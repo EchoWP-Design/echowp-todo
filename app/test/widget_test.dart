@@ -167,4 +167,40 @@ void main() {
     expect(backend.subscribed, isEmpty);
     expect(await backend.membersOnce(code), isEmpty);
   });
+
+  testWidgets('ToDo einem Familienmitglied geben, Filter „Für mich“', (t) async {
+    phone(t);
+    final (st, backend, _) = await makeState(joined: true);
+    await backend.saveMember(st.code!, Member(uid: 'anna', name: 'Anna', color: personColors[5]));
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('neu')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('eingabe')), 'Zimmer aufräumen');
+    await t.tap(find.byKey(const Key('fuer_anna')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('hinzufuegen')));
+    await t.pumpAndSettle();
+    expect(st.items.single.assignedTo, 'anna');
+    expect(find.text('für Anna'), findsOneWidget);
+
+    backend.put(st.code!, Item(
+      id: 'x1', list: ListKind.todo, text: 'Müll raus', createdBy: 'anna', createdByName: 'Anna',
+      createdColor: personColors[5], createdAt: DateTime.now(), assignedTo: 'ich', assignedName: 'Jan'));
+    await t.pumpAndSettle();
+    expect(find.text('für dich'), findsOneWidget);
+
+    await t.tap(find.byKey(const Key('filter_mich')));
+    await t.pumpAndSettle();
+    expect(find.text('Müll raus'), findsOneWidget);
+    expect(find.text('Zimmer aufräumen'), findsNothing);
+
+    // Zuweisung über „lange drücken“ ändern: für alle
+    await t.longPress(find.text('Müll raus'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('fuer_alle')));
+    await t.tap(find.byKey(const Key('aendern_speichern')));
+    await t.pumpAndSettle();
+    expect(st.items.firstWhere((i) => i.id == 'x1').assignedTo, isNull);
+  });
 }

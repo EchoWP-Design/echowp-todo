@@ -117,4 +117,17 @@ void main() {
     expect(i.doneAt, DateTime.fromMillisecondsSinceEpoch(1700000000000));
     expect(Item.fromMap('y', const {}).createdAt, isNull);
   });
+
+  test('Mitteilungstext und Filter bei zugewiesenen ToDos', () {
+    expect(notificationTitle(ListKind.todo, 'Anna', forMe: true), 'Anna hat dir ein ToDo gegeben');
+    expect(notificationTitle(ListKind.todo, 'Anna', forName: 'Ben'), 'Neues ToDo von Anna für Ben');
+    expect(notificationTitle(ListKind.todo, 'Anna'), 'Neues ToDo von Anna');
+    expect(notificationTitle(ListKind.shop, 'Anna'), 'Anna braucht etwas vom Einkauf');
+    final a = Item.fromMap('a', {'assignedTo': 'ben', 'assignedName': 'Ben', 'assignedColor': 5});
+    expect(isForMe(a, 'ben'), isTrue);
+    expect(isForMe(a, 'ich'), isFalse);
+    expect(isForMe(it('b'), 'ich'), isTrue);
+    expect(a.toNewMap()['assignedTo'], 'ben');
+    expect(it('c').toNewMap().containsKey('assignedTo'), isFalse);
+  });
 }

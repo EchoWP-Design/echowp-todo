@@ -52,14 +52,15 @@ Set<String> rememberNotified(Set<String> old, Iterable<String> ids, {int max = 3
 String widgetJson(List<Item> items, ListKind list, {int max = 12}) {
   final open = sortedItems(items, list).where((i) => !i.done).take(max);
   return jsonEncode([
-    for (final i in open) {'t': i.text, 'c': i.createdColor}
+    for (final i in open) {'t': i.assignedName == null ? i.text : '${i.text} → ${i.assignedName}', 'c': i.createdColor}
   ]);
 }
 
 abstract class DeviceServices {
   Future<void> init();
   Future<void> requestPermission();
-  Future<void> showNewItems(List<Item> items);
+  /// [myUid]: für „hat dir ein ToDo gegeben“.
+  Future<void> showNewItems(List<Item> items, {String? myUid});
   Future<void> updateWidgets(List<Item> items, {bool joined = true});
   Future<void> startBackgroundSync();
   Future<void> stopBackgroundSync();
@@ -77,7 +78,7 @@ class NoDeviceServices implements DeviceServices {
   @override
   Future<void> requestPermission() async {}
   @override
-  Future<void> showNewItems(List<Item> items) async => shown.addAll(items);
+  Future<void> showNewItems(List<Item> items, {String? myUid}) async => shown.addAll(items);
   @override
   Future<void> updateWidgets(List<Item> items, {bool joined = true}) async => widgetUpdates++;
   @override
@@ -150,12 +151,13 @@ class AndroidDeviceServices implements DeviceServices {
   }
 
   @override
-  Future<void> showNewItems(List<Item> items) async {
+  Future<void> showNewItems(List<Item> items, {String? myUid}) async {
     await init();
     for (final i in items) {
       await _notes.show(
         id: i.id.hashCode & 0x7fffffff,
-        title: notificationTitle(i.list, i.createdByName),
+        title: notificationTitle(i.list, i.createdByName,
+            forMe: myUid != null && i.assignedTo == myUid, forName: i.assignedName),
         body: i.text,
         payload: i.list.id,
         notificationDetails: NotificationDetails(
@@ -233,7 +235,7 @@ Future<void> syncInBackground() async {
   };
   final fresh = itemsToNotify(items, uid, notified, joined, enabled: enabled);
   if (fresh.isNotEmpty) {
-    await services.showNewItems(fresh);
+    await services.showNewItems(fresh, myUid: uid);
   }
   // Auch abgeschaltete Listen als „gesehen“ merken, damit beim Einschalten nichts nachkommt.
   final all = itemsToNotify(items, uid, notified, joined);

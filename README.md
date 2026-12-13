@@ -4,7 +4,7 @@
 
 Gemeinsame **ToDo-Liste** und **Einkaufsliste** für die ganze Familie – auf allen Android-Handys synchron.
 
-**Aktuelle Version: 1.0.0**
+**Aktuelle Version: 1.1.0**
 
 **Download:** [EchoWP-ToDo.apk](https://github.com/EchoWP-Design/echowp-todo/releases/latest/download/EchoWP-ToDo.apk)
 
@@ -35,6 +35,7 @@ GitHub-Secrets: `GOOGLE_SERVICES_JSON` (Inhalt der Firebase-Datei google-service
 
 ## Versionsverlauf
 
+- **1.1.0** – ToDos an Familienmitglieder vergeben („für Anna“, Filter „Für mich“, Mitteilung „hat dir ein ToDo gegeben“), neues App-Symbol mit Listen-Zeichen.
 - **1.0.0** – Erste Version: ToDo + Einkauf, Farben, Push, Plaketten, Widgets, Update-Funktion.
 
 ## Lizenz
