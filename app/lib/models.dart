@@ -29,6 +29,17 @@ const personColors = <int>[
   0xFFE0E0E0, // Hellgrau
 ];
 
+/// ToDo für einen Tag oder für die Kalenderwoche.
+enum TodoScope {
+  day('day'),
+  week('week');
+
+  final String id;
+  const TodoScope(this.id);
+
+  static TodoScope fromId(String? id) => id == 'day' ? TodoScope.day : TodoScope.week;
+}
+
 class Member {
   final String uid;
   final String name;
@@ -61,6 +72,10 @@ class Item {
   final int? doneColor;
   final DateTime? doneAt;
 
+  /// Tag (`2026-12-13`) oder Kalenderwoche (`2026-W50`), nur bei ToDos.
+  final TodoScope scope;
+  final String? period;
+
   /// Zuständige Person (nur ToDo); `null` = für alle.
   final String? assignedTo;
   final String? assignedName;
@@ -82,6 +97,8 @@ class Item {
     this.assignedTo,
     this.assignedName,
     this.assignedColor,
+    this.scope = TodoScope.week,
+    this.period,
   });
 
   /// Felder für das Anlegen (Zeitstempel setzt das Backend).
@@ -92,6 +109,8 @@ class Item {
         'createdByName': createdByName,
         'createdColor': createdColor,
         'done': false,
+        if (list == ListKind.todo) 'scope': scope.id,
+        if (list == ListKind.todo && period != null) 'period': period,
         if (assignedTo != null) ...{
           'assignedTo': assignedTo,
           'assignedName': assignedName,
@@ -115,7 +134,12 @@ class Item {
         assignedTo: m['assignedTo'] as String?,
         assignedName: m['assignedName'] as String?,
         assignedColor: (m['assignedColor'] as num?)?.toInt(),
+        scope: TodoScope.fromId(m['scope'] as String?),
+        period: m['period'] as String?,
       );
+
+  /// Zeitraum; ältere Einträge ohne Angabe gehören zur Woche bzw. zum Tag ihres Anlegens.
+  String get periodKey => period ?? (scope == TodoScope.day ? dayKey(createdOrNow) : weekKey(createdOrNow));
 
   /// Ein Eintrag ohne Server-Zeit gilt als „gerade eben“.
   DateTime get createdOrNow => createdAt ?? DateTime.now();
@@ -209,3 +233,93 @@ String notificationTitle(ListKind list, String byName, {bool forMe = false, Stri
 
 /// Filter „Für mich“: mir zugewiesen oder für alle.
 bool isForMe(Item i, String myUid) => i.assignedTo == null || i.assignedTo == myUid;
+
+
+// ---------- Tage und Kalenderwochen (ISO 8601, Woche Mo–So) ----------
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+String dayKey(DateTime d) => '${d.year}-${_two(d.month)}-${_two(d.day)}';
+
+/// ISO-Kalenderwoche: (Jahr, Woche). Woche 1 enthält den 4. Januar.
+(int, int) isoWeek(DateTime d) {
+  final date = DateTime.utc(d.year, d.month, d.day);
+  final thursday = date.add(Duration(days: 4 - date.weekday));
+  final jan1 = DateTime.utc(thursday.year, 1, 1);
+  final week = (thursday.difference(jan1).inDays ~/ 7) + 1;
+  return (thursday.year, week);
+}
+
+String weekKey(DateTime d) {
+  final (y, w) = isoWeek(d);
+  return '$y-W${_two(w)}';
+}
+
+int weekNumber(DateTime d) => isoWeek(d).$2;
+
+/// Montag 0:00 der Woche aus `2026-W50`.
+DateTime weekStart(String key) {
+  final m = RegExp(r'^(\d{4})-W(\d{2})$').firstMatch(key);
+  if (m == null) return DateTime(1970);
+  final y = int.parse(m.group(1)!), w = int.parse(m.group(2)!);
+  final jan4 = DateTime(y, 1, 4);
+  final mondayW1 = DateTime(y, 1, 4 - (jan4.weekday - 1));
+  return DateTime(mondayW1.year, mondayW1.month, mondayW1.day + (w - 1) * 7);
+}
+
+/// Ablauf einer Woche: Sonntag 24:00 (= Montag 0:00 der Folgewoche).
+DateTime weekDeadline(String key) {
+  final s = weekStart(key);
+  return DateTime(s.year, s.month, s.day + 7);
+}
+
+/// `2026-12-12` → „Sa. 12.12.“
+String shortDay(String key) {
+  final d = DateTime.tryParse(key);
+  if (d == null) return key;
+  const names = ['Mo.', 'Di.', 'Mi.', 'Do.', 'Fr.', 'Sa.', 'So.'];
+  return '${names[d.weekday - 1]} ${_two(d.day)}.${_two(d.month)}.';
+}
+
+enum DueState { ok, warn, overdue }
+
+/// Wochen-ToDo: ab 2 Tage vor dem letzten Wochentag Sonntag (also ab Freitag 0:00) Warnung, nach Ablauf überfällig.
+/// Tages-ToDo: überfällig, wenn der Tag vorbei ist.
+DueState dueState(Item i, DateTime now) {
+  if (i.list != ListKind.todo || i.done) return DueState.ok;
+  if (i.scope == TodoScope.day) {
+    return i.periodKey.compareTo(dayKey(now)) < 0 ? DueState.overdue : DueState.ok;
+  }
+  final end = weekDeadline(i.periodKey);
+  if (!now.isBefore(end)) return DueState.overdue;
+  if (!now.isBefore(DateTime(end.year, end.month, end.day - 3))) return DueState.warn;
+  return DueState.ok;
+}
+
+/// Einträge eines ToDo-Bereichs: aktueller Tag/Woche, dazu noch offene aus früheren Zeiträumen.
+List<Item> todosFor(Iterable<Item> items, TodoScope scope, DateTime now) {
+  final current = scope == TodoScope.day ? dayKey(now) : weekKey(now);
+  return sortedItems(items, ListKind.todo)
+      .where((i) => i.scope == scope && (i.periodKey == current || (!i.done && i.periodKey.compareTo(current) < 0)))
+      .toList();
+}
+
+/// Samstags-Erinnerung: ab Samstag 10 Uhr für offene Wochen-ToDos der laufenden Woche,
+/// die mir zugewiesen sind oder für alle gelten.
+const reminderHour = 10;
+
+List<Item> weekReminders(Iterable<Item> items, String myUid, DateTime now) {
+  if (now.weekday != DateTime.saturday || now.hour < reminderHour) return const [];
+  final wk = weekKey(now);
+  return items
+      .where((i) =>
+          i.list == ListKind.todo &&
+          i.scope == TodoScope.week &&
+          !i.done &&
+          i.periodKey.compareTo(wk) <= 0 &&
+          isForMe(i, myUid))
+      .toList();
+}
+
+/// Schlüssel, damit pro ToDo und Woche nur einmal erinnert wird.
+String reminderKey(Item i, DateTime now) => 'r_${i.id}_${weekKey(now)}';

@@ -222,6 +222,8 @@ class MemoryBackend implements Backend {
         assignedTo: d.assignedTo,
         assignedName: d.assignedName,
         assignedColor: d.assignedColor,
+        scope: d.scope,
+        period: d.period,
       ));
 
   Item _copy(Item o, {String? text, bool? done, Member? by, bool reassign = false, Member? to}) => Item(
@@ -240,6 +242,8 @@ class MemoryBackend implements Backend {
         assignedTo: reassign ? to?.uid : o.assignedTo,
         assignedName: reassign ? to?.name : o.assignedName,
         assignedColor: reassign ? to?.color : o.assignedColor,
+        scope: o.scope,
+        period: o.period,
       );
 
   @override

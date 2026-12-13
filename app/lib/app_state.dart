@@ -123,8 +123,20 @@ class AppState extends ChangeNotifier {
       prefs.setStringList(Keys.notified, rememberNotified(notified, fresh.map((i) => i.id)).toList());
     }
     if (_foreground) _markSeen(current, keepPrev: true);
+    _checkReminders();
     device.updateWidgets(list);
     notifyListeners();
+  }
+
+  void _checkReminders() {
+    final u = uid;
+    if (u == null) return;
+    final now = clock();
+    final reminded = (prefs.getStringList(Keys.reminded) ?? const []).toSet();
+    final due = remindersDue(items, u, reminded, now);
+    if (due.isEmpty) return;
+    device.showReminders(due);
+    prefs.setStringList(Keys.reminded, rememberNotified(reminded, due.map((i) => reminderKey(i, now))).toList());
   }
 
   void _markSeen(ListKind l, {bool keepPrev = false}) {
@@ -236,6 +248,19 @@ class AppState extends ChangeNotifier {
 
   // ---------- Einträge ----------
 
+  /// ToDo-Bereich: Heute oder diese Woche.
+  TodoScope todoScope = TodoScope.day;
+
+  /// Uhr (für Tests austauschbar).
+  DateTime Function() clock = DateTime.now;
+
+  void setTodoScope(TodoScope s) {
+    todoScope = s;
+    notifyListeners();
+  }
+
+  int openCount(TodoScope s) => todosFor(items, s, clock()).where((i) => !i.done).length;
+
   /// ToDo-Filter „Für mich“ (mir zugewiesen oder für alle).
   bool onlyMine = false;
 
@@ -245,7 +270,7 @@ class AppState extends ChangeNotifier {
   }
 
   List<Item> visibleItems(ListKind l) {
-    final all = listItems(l);
+    final all = l == ListKind.todo ? todosFor(items, todoScope, clock()) : listItems(l);
     return (l == ListKind.todo && onlyMine && uid != null) ? all.where((i) => isForMe(i, uid!)).toList() : all;
   }
 
@@ -255,7 +280,9 @@ class AppState extends ChangeNotifier {
     await backend.assign(c, i.id, to);
   }
 
-  Future<void> add(ListKind l, String text, {Member? assignee}) async {
+  Future<void> add(ListKind l, String text, {Member? assignee, TodoScope? scope}) async {
+    final sc = scope ?? todoScope;
+    final now = clock();
     final t = text.trim();
     final m = me, c = code;
     if (t.isEmpty || m == null || c == null) return;
@@ -271,6 +298,8 @@ class AppState extends ChangeNotifier {
           assignedTo: l == ListKind.todo ? assignee?.uid : null,
           assignedName: l == ListKind.todo ? assignee?.name : null,
           assignedColor: l == ListKind.todo ? assignee?.color : null,
+          scope: sc,
+          period: sc == TodoScope.day ? dayKey(now) : weekKey(now),
         ));
   }
 

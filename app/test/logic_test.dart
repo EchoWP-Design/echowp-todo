@@ -130,4 +130,54 @@ void main() {
     expect(a.toNewMap()['assignedTo'], 'ben');
     expect(it('c').toNewMap().containsKey('assignedTo'), isFalse);
   });
+
+  test('Kalenderwochen nach ISO 8601', () {
+    expect(weekKey(DateTime(2026, 12, 13)), '2026-W50'); // Sonntag
+    expect(weekKey(DateTime(2026, 12, 14)), '2026-W51'); // Montag
+    expect(weekKey(DateTime(2027, 1, 1)), '2026-W53');
+    expect(weekKey(DateTime(2025, 12, 29)), '2026-W01');
+    expect(weekStart('2026-W50'), DateTime(2026, 12, 7));
+    expect(weekStart('2026-W01'), DateTime(2025, 12, 29));
+    expect(weekDeadline('2026-W50'), DateTime(2026, 12, 14));
+    expect(shortDay('2026-12-12'), 'Sa. 12.12.');
+  });
+
+  test('Fälligkeit und Samstags-Erinnerung', () {
+    Item w(String id, {String? to, bool done = false, String period = '2026-W50'}) => Item(
+        id: id, list: ListKind.todo, text: id, createdBy: 'a', createdByName: 'A', createdColor: 1,
+        done: done, scope: TodoScope.week, period: period, assignedTo: to);
+    final d = Item(id: 'd', list: ListKind.todo, text: 'd', createdBy: 'a', createdByName: 'A', createdColor: 1,
+        scope: TodoScope.day, period: '2026-12-10');
+    expect(dueState(w('x'), DateTime(2026, 12, 10, 23)), DueState.ok); // Donnerstag
+    expect(dueState(w('x'), DateTime(2026, 12, 11)), DueState.warn); // Freitag 0:00
+    expect(dueState(w('x'), DateTime(2026, 12, 14)), DueState.overdue);
+    expect(dueState(w('x', done: true), DateTime(2026, 12, 14)), DueState.ok);
+    expect(dueState(d, DateTime(2026, 12, 10, 22)), DueState.ok);
+    expect(dueState(d, DateTime(2026, 12, 11, 1)), DueState.overdue);
+
+    final items = [w('alle'), w('meins', to: 'ich'), w('fremd', to: 'ben'), w('fertig', done: true), d];
+    expect(weekReminders(items, 'ich', DateTime(2026, 12, 12, 9)), isEmpty); // Samstag vor 10 Uhr
+    expect(weekReminders(items, 'ich', DateTime(2026, 12, 11, 12)), isEmpty); // Freitag
+    expect(weekReminders(items, 'ich', DateTime(2026, 12, 12, 10)).map((i) => i.id), ['alle', 'meins']);
+    final sat = DateTime(2026, 12, 12, 11);
+    final already = {reminderKey(items[0], sat)};
+    expect(remindersDue(items, 'ich', already, sat).map((i) => i.id), ['meins']);
+  });
+
+  test('Tages- und Wochenliste: aktueller Zeitraum plus offene ältere', () {
+    Item x(String id, TodoScope sc, String p, {bool done = false}) => Item(
+        id: id, list: ListKind.todo, text: id, createdBy: 'a', createdByName: 'A', createdColor: 1,
+        createdAt: DateTime(2026, 12, 1), scope: sc, period: p, done: done);
+    final now = DateTime(2026, 12, 13, 12);
+    final items = [
+      x('heute', TodoScope.day, '2026-12-13'),
+      x('gestern_offen', TodoScope.day, '2026-12-12'),
+      x('gestern_fertig', TodoScope.day, '2026-12-12', done: true),
+      x('woche', TodoScope.week, '2026-W50'),
+      x('vorwoche_offen', TodoScope.week, '2026-W49'),
+      x('vorwoche_fertig', TodoScope.week, '2026-W49', done: true),
+    ];
+    expect(todosFor(items, TodoScope.day, now).map((i) => i.id).toSet(), {'heute', 'gestern_offen'});
+    expect(todosFor(items, TodoScope.week, now).map((i) => i.id).toSet(), {'woche', 'vorwoche_offen'});
+  });
 }

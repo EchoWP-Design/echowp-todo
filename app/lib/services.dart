@@ -27,6 +27,7 @@ class Keys {
   static String seen(ListKind l) => 'seen_${l.id}';
   static String notify(ListKind l) => 'notify_${l.id}';
   static const lastUpdateCheck = 'last_update_check';
+  static const reminded = 'reminded_keys';
 }
 
 /// Welche Einträge sollen eine Mitteilung auslösen? Nur offene Einträge anderer, die nach dem
@@ -49,12 +50,27 @@ Set<String> rememberNotified(Set<String> old, Iterable<String> ids, {int max = 3
 }
 
 /// Inhalt für das Widget: offene Einträge (neueste zuerst) mit Farbe der Person.
-String widgetJson(List<Item> items, ListKind list, {int max = 12}) {
-  final open = sortedItems(items, list).where((i) => !i.done).take(max);
+String widgetJson(List<Item> items, ListKind list, {int max = 12, DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final open = (list == ListKind.todo
+          ? [...todosFor(items, TodoScope.day, n), ...todosFor(items, TodoScope.week, n)]
+          : sortedItems(items, list))
+      .where((i) => !i.done)
+      .take(max);
+  String label(Item i) {
+    var t = i.assignedName == null ? i.text : '${i.text} → ${i.assignedName}';
+    if (i.list == ListKind.todo && i.scope == TodoScope.week) t = '$t (Woche)';
+    return dueState(i, n) == DueState.ok ? t : '⚠ $t';
+  }
+
   return jsonEncode([
-    for (final i in open) {'t': i.assignedName == null ? i.text : '${i.text} → ${i.assignedName}', 'c': i.createdColor}
+    for (final i in open) {'t': label(i), 'c': i.createdColor}
   ]);
 }
+
+/// Welche Samstags-Erinnerungen sind noch fällig (noch nicht gezeigt)?
+List<Item> remindersDue(List<Item> items, String myUid, Set<String> reminded, DateTime now) =>
+    weekReminders(items, myUid, now).where((i) => !reminded.contains(reminderKey(i, now))).toList();
 
 abstract class DeviceServices {
   Future<void> init();
@@ -62,6 +78,7 @@ abstract class DeviceServices {
   /// [myUid]: für „hat dir ein ToDo gegeben“.
   Future<void> showNewItems(List<Item> items, {String? myUid});
   Future<void> updateWidgets(List<Item> items, {bool joined = true});
+  Future<void> showReminders(List<Item> items);
   Future<void> startBackgroundSync();
   Future<void> stopBackgroundSync();
 
@@ -81,6 +98,9 @@ class NoDeviceServices implements DeviceServices {
   Future<void> showNewItems(List<Item> items, {String? myUid}) async => shown.addAll(items);
   @override
   Future<void> updateWidgets(List<Item> items, {bool joined = true}) async => widgetUpdates++;
+  final reminders = <Item>[];
+  @override
+  Future<void> showReminders(List<Item> items) async => reminders.addAll(items);
   @override
   Future<void> startBackgroundSync() async {}
   @override
@@ -175,6 +195,31 @@ class AndroidDeviceServices implements DeviceServices {
   }
 
   @override
+  Future<void> showReminders(List<Item> items) async {
+    if (items.isEmpty) return;
+    await init();
+    final body = items.length == 1 ? items.first.text : items.map((i) => '• ${i.text}').join('\n');
+    await _notes.show(
+      id: 900000 + weekNumber(DateTime.now()),
+      title: items.length == 1
+          ? 'Erinnerung: Wochen-ToDo noch offen'
+          : 'Erinnerung: ${items.length} Wochen-ToDos noch offen',
+      body: body,
+      payload: 'todo',
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          _channelId,
+          'Neue Einträge',
+          importance: Importance.high,
+          priority: Priority.high,
+          color: const Color(0xFFFF5A5F),
+          styleInformation: BigTextStyleInformation(body),
+        ),
+      ),
+    );
+  }
+
+  @override
   Future<void> updateWidgets(List<Item> items, {bool joined = true}) async {
     try {
       for (final l in ListKind.values) {
@@ -240,6 +285,14 @@ Future<void> syncInBackground() async {
   // Auch abgeschaltete Listen als „gesehen“ merken, damit beim Einschalten nichts nachkommt.
   final all = itemsToNotify(items, uid, notified, joined);
   await prefs.setStringList(Keys.notified, rememberNotified(notified, all.map((i) => i.id)).toList());
+  final now = DateTime.now();
+  final reminded = (prefs.getStringList(Keys.reminded) ?? const []).toSet();
+  final due = remindersDue(items, uid, reminded, now);
+  if (due.isNotEmpty) {
+    await services.showReminders(due);
+    await prefs.setStringList(
+        Keys.reminded, rememberNotified(reminded, due.map((i) => reminderKey(i, now))).toList());
+  }
   await services.updateWidgets(items);
 }
 

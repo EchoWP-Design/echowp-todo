@@ -186,7 +186,8 @@ void main() {
 
     backend.put(st.code!, Item(
       id: 'x1', list: ListKind.todo, text: 'Müll raus', createdBy: 'anna', createdByName: 'Anna',
-      createdColor: personColors[5], createdAt: DateTime.now(), assignedTo: 'ich', assignedName: 'Jan'));
+      createdColor: personColors[5], createdAt: DateTime.now(), assignedTo: 'ich', assignedName: 'Jan',
+      scope: TodoScope.day, period: dayKey(DateTime.now())));
     await t.pumpAndSettle();
     expect(find.text('für dich'), findsOneWidget);
 
@@ -202,5 +203,56 @@ void main() {
     await t.tap(find.byKey(const Key('aendern_speichern')));
     await t.pumpAndSettle();
     expect(st.items.firstWhere((i) => i.id == 'x1').assignedTo, isNull);
+  });
+
+  testWidgets('Tages- und Wochen-ToDos, Warnzeichen ab Freitag, Erinnerung am Samstag', (t) async {
+    phone(t);
+    final (st, backend, device) = await makeState(joined: true);
+    var now = DateTime(2026, 12, 9, 9); // Mittwoch, KW 50
+    st.clock = () => now;
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(find.text('Heute (0)'), findsOneWidget);
+    expect(find.text('KW 50 (0)'), findsOneWidget);
+
+    // Wochen-ToDo anlegen
+    await t.tap(find.byKey(const Key('neu')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('eingabe')), 'Auto waschen');
+    await t.tap(find.byKey(const Key('neu_woche')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('hinzufuegen')));
+    await t.pumpAndSettle();
+    final id = st.items.single.id;
+    expect(st.items.single.scope, TodoScope.week);
+    expect(st.items.single.period, '2026-W50');
+    expect(find.text('Auto waschen'), findsNothing, reason: 'Reiter Heute ist offen');
+    await t.tap(find.text('KW 50 (1)'));
+    await t.pumpAndSettle();
+    expect(find.text('Auto waschen'), findsOneWidget);
+    expect(find.byKey(Key('warnung_$id')), findsNothing);
+
+    // Freitag: rotes Warnzeichen
+    now = DateTime(2026, 12, 11, 8);
+    st.setTodoScope(TodoScope.week);
+    await t.pumpAndSettle();
+    expect(find.byKey(Key('warnung_$id')), findsOneWidget);
+    expect(find.text('Wochen-ToDo läuft übermorgen ab'), findsOneWidget);
+    expect(device.reminders, isEmpty);
+
+    // Samstag 10 Uhr: Erinnerung (einmal)
+    now = DateTime(2026, 12, 12, 10, 5);
+    backend.put(st.code!, fremd('anderes', ListKind.shop, 'Milch'));
+    await t.pumpAndSettle();
+    backend.put(st.code!, fremd('anderes2', ListKind.shop, 'Brot'));
+    await t.pumpAndSettle();
+    expect(device.reminders.map((i) => i.id), [id]);
+
+    // Nächste Woche: überfällig, bleibt in der Wochenliste
+    now = DateTime(2026, 12, 14, 9);
+    st.setTodoScope(TodoScope.week);
+    await t.pumpAndSettle();
+    expect(find.text('KW 51 (1)'), findsOneWidget);
+    expect(find.text('überfällig seit KW 50'), findsOneWidget);
   });
 }
