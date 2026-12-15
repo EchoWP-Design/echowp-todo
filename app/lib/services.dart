@@ -40,7 +40,7 @@ List<Item> itemsToNotify(
   String myUid,
   Set<String> alreadyNotified,
   DateTime? joinedAt, {
-  Set<ListKind> enabled = const {ListKind.todo, ListKind.shop},
+  Set<ListKind> enabled = const {ListKind.todo, ListKind.shop, ListKind.note},
 }) => items
     .where(
       (i) =>
@@ -63,13 +63,20 @@ String widgetJson(List<Item> items, ListKind list, {int max = 12, DateTime? now}
   final n = now ?? DateTime.now();
   final open =
       (list == ListKind.todo
-              ? [...todosFor(items, TodoScope.day, n), ...todosFor(items, TodoScope.week, n)]
+              ? [
+                  ...todosFor(items, TodoScope.day, n),
+                  ...todosFor(items, TodoScope.week, n),
+                  ...tomorrowTodos(items, n),
+                ]
               : sortedItems(items, list))
           .where((i) => !i.done)
           .take(max);
   String label(Item i) {
     var t = i.assignees.isEmpty ? i.text : '${i.text} → ${i.assignees.map((m) => m.name).join(', ')}';
     if (i.list == ListKind.todo && i.scope == TodoScope.week) t = '$t (Woche)';
+    if (i.list == ListKind.todo && i.scope == TodoScope.day && i.periodKey.compareTo(dayKey(n)) > 0) {
+      t = '$t (morgen)';
+    }
     return dueState(i, n) == DueState.ok ? t : '⚠ $t';
   }
 

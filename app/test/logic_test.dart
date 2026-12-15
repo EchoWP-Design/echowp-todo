@@ -307,6 +307,7 @@ void main() {
     expect(changelog.first.version, appVersion, reason: 'changelog.dart oben ergänzen');
     expect(whatsNew(appVersion, appVersion, isUpdate: true), isEmpty);
     expect(whatsNew('1.6.0', null, isUpdate: false).map((e) => e.version), ['1.6.0', '1.5.0', '1.4.0']);
+    expect(whatsNew('1.7.0', '1.5.0', isUpdate: true).map((e) => e.version), ['1.7.0', '1.6.0']);
     expect(whatsNew('1.6.0', null, isUpdate: true).map((e) => e.version), ['1.6.0']);
     expect(whatsNew('1.6.0', '1.4.0', isUpdate: true).map((e) => e.version), ['1.6.0', '1.5.0']);
   });

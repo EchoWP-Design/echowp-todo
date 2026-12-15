@@ -161,6 +161,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 children: const [
                   OverviewPage(),
                   ListPage(list: ListKind.shop),
+                  NotesPage(),
                 ],
               ),
             ),
@@ -169,7 +170,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
       floatingActionButton: FloatingActionButton(
         key: const Key('neu'),
-        tooltip: st.current == ListKind.todo ? 'Neues ToDo' : 'Neuer Einkauf',
+        tooltip: switch (st.current) {
+          ListKind.todo => 'Neues ToDo',
+          ListKind.shop => 'Neuer Einkauf',
+          ListKind.note => 'Neuer Hinweis',
+        },
         backgroundColor: echoYellow,
         foregroundColor: echoBlack,
         onPressed: () => showAddSheet(context, st.current),
@@ -181,6 +186,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         destinations: [
           _dest(st, ListKind.todo, Icons.dashboard_outlined, Icons.dashboard),
           _dest(st, ListKind.shop, Icons.shopping_cart_outlined, Icons.shopping_cart),
+          _dest(st, ListKind.note, Icons.campaign_outlined, Icons.campaign),
         ],
       ),
     );
@@ -198,7 +204,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return NavigationDestination(
       icon: wrap(icon),
       selectedIcon: wrap(sel),
-      label: l == ListKind.todo ? 'Übersicht' : 'Einkaufsliste',
+      label: switch (l) {
+        ListKind.todo => 'Übersicht',
+        ListKind.shop => 'Einkaufsliste',
+        ListKind.note => 'Hinweise',
+      },
     );
   }
 }
@@ -284,7 +294,7 @@ Future<void> showAddSheet(BuildContext context, ListKind list) {
       members: st.members,
       myUid: st.uid,
       week: weekNumber(st.clock()),
-      onAdd: (t, who, scope) => st.add(list, t, assignees: who, scope: scope),
+      onAdd: (t, who, scope, tomorrow) => st.add(list, t, assignees: who, scope: scope, tomorrow: tomorrow),
       onScan: list == ListKind.shop
           ? (ctx) => scanAndAdd(ctx, st, scanner: st.barcodeScanner ?? openBarcodeScanner)
           : null,
@@ -297,7 +307,7 @@ class AddSheet extends StatefulWidget {
   final List<Member> members;
   final String? myUid;
   final int week;
-  final Future<void> Function(String text, List<Member> assignees, TodoScope scope) onAdd;
+  final Future<void> Function(String text, List<Member> assignees, TodoScope scope, bool tomorrow) onAdd;
 
   /// Einkaufsliste: Barcode scannen; liefert den eingetragenen Text.
   final Future<String?> Function(BuildContext context)? onScan;
@@ -319,6 +329,7 @@ class _AddSheetState extends State<AddSheet> {
   final ctl = TextEditingController();
   Set<String> who = {};
   TodoScope scope = TodoScope.day;
+  bool tomorrow = false;
   String? hint;
 
   @override
@@ -335,7 +346,7 @@ class _AddSheetState extends State<AddSheet> {
       return;
     }
     ctl.clear();
-    await widget.onAdd(t, widget.members.where((m) => who.contains(m.uid)).toList(), scope);
+    await widget.onAdd(t, widget.members.where((m) => who.contains(m.uid)).toList(), scope, tomorrow);
     if (close && mounted) Navigator.pop(context);
   }
 
@@ -349,10 +360,11 @@ class _AddSheetState extends State<AddSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              todo ? 'Neues ToDo' : 'Auf die Einkaufsliste',
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
-            ),
+            Text(switch (widget.list) {
+              ListKind.todo => 'Neues ToDo',
+              ListKind.shop => 'Auf die Einkaufsliste',
+              ListKind.note => 'Neuer Hinweis',
+            }, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
             const SizedBox(height: 12),
             TextField(
               key: const Key('eingabe'),
@@ -360,9 +372,15 @@ class _AddSheetState extends State<AddSheet> {
               autofocus: true,
               textCapitalization: TextCapitalization.sentences,
               maxLength: 120,
-              decoration: InputDecoration(labelText: todo ? 'Was ist zu tun?' : 'Was fehlt? (z. B. 2× Milch)'),
-              textInputAction: todo ? TextInputAction.done : TextInputAction.next,
-              onSubmitted: (_) => _submit(close: todo),
+              decoration: InputDecoration(
+                labelText: switch (widget.list) {
+                  ListKind.todo => 'Was ist zu tun?',
+                  ListKind.shop => 'Was fehlt? (z. B. 2× Milch)',
+                  ListKind.note => 'Was sollen alle wissen? (z. B. Heute kein Internet)',
+                },
+              ),
+              textInputAction: widget.list == ListKind.shop ? TextInputAction.next : TextInputAction.done,
+              onSubmitted: (_) => _submit(close: widget.list != ListKind.shop),
             ),
             if (widget.onScan != null) ...[
               OutlinedButton.icon(
@@ -424,15 +442,31 @@ class _AddSheetState extends State<AddSheet> {
                     key: const Key('neu_heute'),
                     avatar: const Icon(Icons.today, size: 16),
                     label: const Text('Heute'),
-                    selected: scope == TodoScope.day,
-                    onSelected: (_) => setState(() => scope = TodoScope.day),
+                    selected: scope == TodoScope.day && !tomorrow,
+                    onSelected: (_) => setState(() {
+                      scope = TodoScope.day;
+                      tomorrow = false;
+                    }),
+                  ),
+                  ChoiceChip(
+                    key: const Key('neu_morgen'),
+                    avatar: const Icon(Icons.event, size: 16),
+                    label: const Text('Morgen'),
+                    selected: scope == TodoScope.day && tomorrow,
+                    onSelected: (_) => setState(() {
+                      scope = TodoScope.day;
+                      tomorrow = true;
+                    }),
                   ),
                   ChoiceChip(
                     key: const Key('neu_woche'),
                     avatar: const Icon(Icons.date_range, size: 16),
                     label: Text('Diese Woche (KW ${widget.week})'),
                     selected: scope == TodoScope.week,
-                    onSelected: (_) => setState(() => scope = TodoScope.week),
+                    onSelected: (_) => setState(() {
+                      scope = TodoScope.week;
+                      tomorrow = false;
+                    }),
                   ),
                 ],
               ),
@@ -451,7 +485,7 @@ class _AddSheetState extends State<AddSheet> {
             const SizedBox(height: 8),
             Row(
               children: [
-                if (!todo)
+                if (widget.list == ListKind.shop)
                   const Expanded(
                     child: Text('Enter = nächster Artikel', style: TextStyle(color: echoMuted, fontSize: 12)),
                   )
@@ -540,7 +574,9 @@ class OverviewPage extends StatelessWidget {
     final now = st.clock();
     final day = st.visibleTodos(TodoScope.day);
     final week = st.visibleTodos(TodoScope.week);
-    final doneCount = [...day, ...week].where((i) => i.done).length;
+    final tomorrow = st.visibleTomorrow();
+    final hints = notes(st.items);
+    final doneCount = [...day, ...week, ...tomorrow].where((i) => i.done).length;
     final kw = weekNumber(now);
     final sunday = weekDeadline(weekKey(now)).subtract(const Duration(days: 1));
 
@@ -594,6 +630,20 @@ class OverviewPage extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 96),
       children: [
         const _FocusButton(),
+        if (hints.isNotEmpty) ...[
+          Padding(
+            key: const Key('abschnitt_hinweise'),
+            padding: const EdgeInsets.fromLTRB(20, 14, 16, 6),
+            child: Row(
+              children: [
+                const Icon(Icons.campaign, color: echoYellow, size: 20),
+                const SizedBox(width: 8),
+                const Text('Hinweise', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+              ],
+            ),
+          ),
+          for (final i in hints) NoteTile(item: i, key: ValueKey('ue_${i.id}')),
+        ],
         if (st.members.length > 1) const _MineFilter(),
         section(
           'heute',
@@ -603,6 +653,8 @@ class OverviewPage extends StatelessWidget {
           day,
           st.onlyMine ? 'Heute nichts für dich. Herrlich!' : 'Nichts zu tun. Herrlich!',
         ),
+        if (tomorrow.isNotEmpty)
+          section('morgen', Icons.event, 'Morgen', shortDay(dayKey(tomorrowOf(now))), tomorrow, ''),
         section(
           'woche',
           Icons.date_range,
@@ -630,6 +682,161 @@ class OverviewPage extends StatelessWidget {
           ),
       ],
     );
+  }
+}
+
+/// Reiter „Hinweise“: Infos für alle (z. B. „Heute kein Internet“), bleiben bis zum Löschen.
+class NotesPage extends StatelessWidget {
+  const NotesPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final st = context.watch<AppState>();
+    final list = notes(st.items);
+    if (list.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.campaign_outlined, size: 64, color: echoMuted),
+              SizedBox(height: 12),
+              Text('Keine Hinweise.', style: TextStyle(color: echoMuted, fontSize: 16)),
+              SizedBox(height: 4),
+              Text(
+                'Mit + etwas für alle eintragen, z. B. „Heute kein Warmwasser“ oder „Paketbote kommt“.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: echoMuted),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.only(top: 8, bottom: 96),
+      children: [
+        for (final i in list) NoteTile(item: i, key: ValueKey(i.id)),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 8, 20, 0),
+          child: Text(
+            'Hinweise bleiben, bis die Person, die sie geschrieben hat, sie löscht (nach links wischen oder lange drücken).',
+            style: TextStyle(color: echoMuted, fontSize: 12),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Ein Hinweis: ohne Haken; ändern und löschen nur durch die Person, die ihn geschrieben hat.
+class NoteTile extends StatelessWidget {
+  final Item item;
+  const NoteTile({super.key, required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final st = context.read<AppState>();
+    final i = item;
+    final color = Color(st.colorOf(i.createdBy, i.createdColor));
+    final mine = canDelete(i, st.uid);
+    final creator = st.memberById(i.createdBy)?.name ?? i.createdByName;
+    final card = Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onLongPress: mine ? () => _edit(context, st) : null,
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(width: 6, color: color),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.campaign, color: echoYellow, size: 22),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(i.text, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 3),
+                            Text.rich(
+                              TextSpan(
+                                children: [
+                                  const TextSpan(text: 'von '),
+                                  TextSpan(
+                                    text: mine ? 'dir' : creator,
+                                    style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                                  ),
+                                  TextSpan(text: ' · ${shortTime(i.createdAt)}'),
+                                ],
+                              ),
+                              style: const TextStyle(color: echoMuted, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (st.isNew(i))
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(color: echoYellow, borderRadius: BorderRadius.circular(6)),
+                          child: const Text(
+                            'NEU',
+                            style: TextStyle(color: echoBlack, fontSize: 10, fontWeight: FontWeight.w900),
+                          ),
+                        ),
+                      if (mine)
+                        IconButton(
+                          key: Key('hinweis_loeschen_${i.id}'),
+                          tooltip: 'Hinweis löschen',
+                          icon: const Icon(Icons.delete_outline, color: echoMuted),
+                          onPressed: () => st.delete(i),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mine) return card;
+    return Dismissible(
+      key: ValueKey('wisch_${key ?? i.id}'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 24),
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        decoration: BoxDecoration(color: const Color(0xFFFF5A5F), borderRadius: BorderRadius.circular(16)),
+        child: const Icon(Icons.delete_outline, color: Colors.white),
+      ),
+      onDismissed: (_) => st.delete(i),
+      child: card,
+    );
+  }
+
+  Future<void> _edit(BuildContext context, AppState st) async {
+    final ctl = TextEditingController(text: item.text);
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: echoSurface,
+        title: const Text('Hinweis ändern'),
+        content: TextField(controller: ctl, autofocus: true, maxLength: 120),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctl.text), child: const Text('Speichern')),
+        ],
+      ),
+    );
+    if (text != null && text.trim().isNotEmpty && text.trim() != item.text) await st.edit(item, text);
   }
 }
 

@@ -589,4 +589,80 @@ void main() {
     await t.tap(find.byKey(const Key('neu_ok')));
     await t.pumpAndSettle();
   });
+
+  testWidgets('ToDo für morgen: eigener Abschnitt, am nächsten Tag unter „Heute“', (t) async {
+    phone(t);
+    final (st, _, _) = await makeState(joined: true);
+    var now = DateTime(2026, 12, 15, 18);
+    st.clock = () => now;
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('abschnitt_morgen')), findsNothing);
+    await t.tap(find.byKey(const Key('neu')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('eingabe')), 'Mülltonne rausstellen');
+    await t.tap(find.byKey(const Key('neu_morgen')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('hinzufuegen')));
+    await t.pumpAndSettle();
+    expect(st.items.single.periodKey, '2026-12-16');
+    expect(find.byKey(const Key('abschnitt_morgen')), findsOneWidget);
+    expect(find.text('Mi. 16.12.'), findsOneWidget);
+    expect(find.text('Mülltonne rausstellen'), findsOneWidget);
+    expect(find.byKey(const Key('anzahl_heute')).evaluate().single.widget, isA<Text>().having((w) => w.data, 'n', '0'));
+    expect(dueState(st.items.single, now), DueState.ok);
+    // Am nächsten Tag steht es unter „Heute“
+    now = DateTime(2026, 12, 16, 7);
+    st.setOnlyMine(false);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('abschnitt_morgen')), findsNothing);
+    expect(t.widget<Text>(find.byKey(const Key('anzahl_heute'))).data, '1');
+  });
+
+  testWidgets('Hinweise: eigener Reiter, oben in der Übersicht, nur Ersteller löscht', (t) async {
+    phone(t);
+    final (st, backend, device) = await makeState(joined: true);
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(find.text('Hinweise'), findsOneWidget); // nur der Reiter
+    st.selectTab(ListKind.note);
+    await t.pumpAndSettle();
+    expect(find.text('Keine Hinweise.'), findsOneWidget);
+    await t.tap(find.byKey(const Key('neu')));
+    await t.pumpAndSettle();
+    expect(find.text('Neuer Hinweis'), findsOneWidget);
+    expect(find.byKey(const Key('neu_heute')), findsNothing);
+    await t.enterText(find.byKey(const Key('eingabe')), 'Heute kein Warmwasser');
+    await t.tap(find.byKey(const Key('hinzufuegen')));
+    await t.pumpAndSettle();
+    final mine = st.items.single;
+    expect(mine.list, ListKind.note);
+    expect(find.text('Heute kein Warmwasser'), findsOneWidget);
+    expect(find.byKey(Key('hinweis_loeschen_${mine.id}')), findsOneWidget);
+
+    // Hinweis von Anna: kommt als Mitteilung, ich kann ihn nicht löschen
+    backend.put(st.code!, fremd('n1', ListKind.note, 'Paketbote kommt um 14 Uhr'));
+    await t.pumpAndSettle();
+    expect(find.text('Paketbote kommt um 14 Uhr'), findsOneWidget);
+    expect(find.byKey(const Key('hinweis_loeschen_n1')), findsNothing);
+    await st.delete(st.items.firstWhere((i) => i.id == 'n1'));
+    await t.pumpAndSettle();
+    expect(st.items.length, 2, reason: 'nur Anna darf ihren Hinweis löschen');
+    expect(notificationTitle(ListKind.note, 'Anna'), 'Hinweis von Anna');
+    expect(itemsToNotify(st.items, 'ich', {}, null).map((i) => i.id), ['n1']);
+
+    // In der Übersicht oben
+    st.selectTab(ListKind.todo);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('abschnitt_hinweise')), findsOneWidget);
+    expect(find.text('Paketbote kommt um 14 Uhr'), findsOneWidget);
+
+    // Eigenen Hinweis löschen
+    st.selectTab(ListKind.note);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(Key('hinweis_loeschen_${mine.id}')));
+    await t.pumpAndSettle();
+    expect(st.items.map((i) => i.id), ['n1']);
+    expect(device.shown, isEmpty, reason: 'App im Vordergrund: keine Mitteilung');
+  });
 }

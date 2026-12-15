@@ -4,7 +4,7 @@
 
 Gemeinsame **ToDo-Liste** und **Einkaufsliste** für die ganze Familie – auf allen Android-Handys synchron.
 
-**Aktuelle Version: 1.6.0**
+**Aktuelle Version: 1.7.0**
 
 **Download:** [EchoWP-ToDo.apk](https://github.com/EchoWP-Design/echowp-todo/releases/latest/download/EchoWP-ToDo.apk)
 
@@ -12,14 +12,15 @@ Gemeinsame **ToDo-Liste** und **Einkaufsliste** für die ganze Familie – auf a
 
 | | |
 |---|---|
-| Zwei Reiter | Übersicht (alle ToDos: Heute + Diese Woche untereinander) und Einkaufsliste |
+| Drei Reiter | Übersicht (Hinweise, Heute, Morgen, Diese Woche untereinander), Einkaufsliste, Hinweise |
 | Farben | Jede Person hat eine eigene Farbe (Balken links am Eintrag, Punkt im Widget) |
-| Heute / Woche | ToDos für heute oder die aktuelle Kalenderwoche; ab Freitag rotes Warnzeichen, Samstag 10 Uhr Erinnerung an die zuständige Person |
+| Heute / Woche | ToDos für heute, morgen oder die aktuelle Kalenderwoche; ab Freitag rotes Warnzeichen, Samstag 10 Uhr Erinnerung an die zuständige Person |
 | Zuständig | ToDos an eine oder mehrere Personen geben („für Anna Ben“), Filter „Für mich“ |
 | Bausteine | Fertige ToDos per Antippen: Geschirrspüler ausräumen, Zimmer aufräumen, Katze füttern … und „… lernen“ mit eigenem Fach |
 | Medaillen | Für abgehakte ToDos: 5 Bronze, 10 Silber, 20 Gold, 50 Platin, 100 Diamant (hinter dem Namen). Haken wieder raus = Punkt weg. Wer die Familie gegründet hat, kann Medaillen löschen |
 | Fokus-Timer | Knopf in der Übersicht: 30, 45 oder 60 Minuten, Mitteilung am Ende auch bei geschlossener App |
 | Barcode | Einkaufsliste: Produkt scannen, Name kommt aus Open Food Facts (oder einmal eintippen, die Familie merkt ihn sich), Anzahl wählen |
+| Hinweise | Eigener Reiter für Infos an alle („Heute kein Internet“, „Paketbote kommt“), auch oben in der Übersicht; bleiben, bis die Person, die sie geschrieben hat, sie löscht |
 | Wer war's? | „erstellt von …“ und beim Abhaken „gelöst von …“ / „gekauft von …“ |
 | Push | Mitteilung bei neuem ToDo oder Einkaufswunsch (nicht bei eigenen Einträgen) |
 | Plakette | Zahl am Reiter für neue Einträge, „NEU“-Markierung in der Liste |
@@ -41,6 +42,7 @@ GitHub-Secrets: `GOOGLE_SERVICES_JSON` (Inhalt der Firebase-Datei google-service
 
 ## Versionsverlauf
 
+- **1.7.0** – ToDos für morgen; neuer Reiter „Hinweise“ (auch in der Übersicht), nur die Person, die sie geschrieben hat, kann sie löschen. Neue Firebase-Regeln nötig.
 - **1.6.0** – Barcode-Scanner für die Einkaufsliste mit Anzahl; Familie merkt sich gescannte Produkte. Neue Firebase-Regeln nötig.
 - **1.5.0** – Medaillen für erledigte ToDos (Bronze bis Diamant), Gründer kann sie löschen; Fokus-Timer (30/45/60 Min.). Neue Firebase-Regeln nötig.
 - **1.4.0** – Bausteine beim Anlegen von ToDos (z. B. „Katze füttern“, „… lernen“ mit eigenem Fach).

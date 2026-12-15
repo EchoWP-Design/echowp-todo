@@ -6,13 +6,18 @@ import 'dart:math';
 /// Die beiden Reiter der App.
 enum ListKind {
   todo('todo', 'ToDo'),
-  shop('shop', 'Einkauf');
+  shop('shop', 'Einkauf'),
+  note('note', 'Hinweis');
 
   final String id;
   final String label;
   const ListKind(this.id, this.label);
 
-  static ListKind fromId(String? id) => id == 'shop' ? ListKind.shop : ListKind.todo;
+  static ListKind fromId(String? id) => switch (id) {
+    'shop' => ListKind.shop,
+    'note' => ListKind.note,
+    _ => ListKind.todo,
+  };
 }
 
 /// Farben zur Auswahl für die Familienmitglieder (Funktionsfarben, dürfen bunt sein).
@@ -263,6 +268,7 @@ int suggestColor(Iterable<Member> members) {
 /// Text für Mitteilung und Widget, z. B. „Neues ToDo von Anna“.
 String notificationTitle(ListKind list, String byName, {bool forMe = false, String? forName}) {
   if (list == ListKind.shop) return '$byName braucht etwas vom Einkauf';
+  if (list == ListKind.note) return 'Hinweis von $byName';
   if (forMe) return '$byName hat dir ein ToDo gegeben';
   if (forName != null) return 'Neues ToDo von $byName für $forName';
   return 'Neues ToDo von $byName';
@@ -374,6 +380,21 @@ List<Item> todosFor(Iterable<Item> items, TodoScope scope, DateTime now) {
       .where((i) => i.scope == scope && (i.periodKey == current || (!i.done && i.periodKey.compareTo(current) < 0)))
       .toList();
 }
+
+/// Erster Moment des Folgetags (sommerzeitsicher).
+DateTime tomorrowOf(DateTime now) => DateTime(now.year, now.month, now.day + 1);
+
+/// ToDos, die schon für morgen angelegt sind.
+List<Item> tomorrowTodos(Iterable<Item> items, DateTime now) {
+  final k = dayKey(tomorrowOf(now));
+  return sortedItems(items, ListKind.todo).where((i) => i.scope == TodoScope.day && i.periodKey == k).toList();
+}
+
+/// Hinweise (bleiben, bis die Person, die sie geschrieben hat, sie löscht), neueste zuerst.
+List<Item> notes(Iterable<Item> items) => sortedItems(items, ListKind.note);
+
+/// Nur wer einen Hinweis geschrieben hat, darf ihn ändern oder löschen.
+bool canDelete(Item i, String? myUid) => i.list != ListKind.note || i.createdBy == myUid;
 
 /// Samstags-Erinnerung: ab Samstag 10 Uhr für offene Wochen-ToDos der laufenden Woche,
 /// die mir zugewiesen sind oder für alle gelten.

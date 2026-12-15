@@ -10,6 +10,11 @@ class ChangelogEntry {
 }
 
 const changelog = [
+  ChangelogEntry('1.7.0', [
+    'ToDos schon für morgen anlegen: „Bis wann?“ → „Morgen“',
+    'Neuer Reiter „Hinweise“ für Infos an alle, z. B. „Heute kein Internet“ oder „Paketbote kommt“',
+    'Hinweise stehen auch oben in der Übersicht und bleiben, bis du sie löschst',
+  ]),
   ChangelogEntry('1.6.0', [
     'Barcode-Scanner in der Einkaufsliste: Produkt scannen, Anzahl wählen, fertig',
     'Unbekannte Produkte einmal benennen, die Familie merkt sich den Namen',
@@ -32,11 +37,13 @@ const changelog = [
 List<ChangelogEntry> whatsNew(String current, String? lastSeen, {required bool isUpdate}) {
   if (lastSeen == current) return const [];
   if (lastSeen == null) {
-    return isUpdate ? changelog.where((e) => e.version == current).toList() : changelog.take(3).toList();
+    final from = changelog.indexWhere((e) => e.version == current);
+    final mine = from < 0 ? changelog : changelog.sublist(from);
+    return isUpdate ? mine.take(1).toList() : mine.take(3).toList();
   }
   // Alle Versionen seit der zuletzt gesehenen
   final out = <ChangelogEntry>[];
-  for (final e in changelog) {
+  for (final e in changelog.skipWhile((e) => e.version != current)) {
     if (e.version == lastSeen) break;
     out.add(e);
   }

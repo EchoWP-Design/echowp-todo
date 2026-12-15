@@ -183,6 +183,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             value: st.notifyEnabled(ListKind.shop),
             onChanged: (v) => st.setNotify(ListKind.shop, v),
           ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Neue Hinweise'),
+            value: st.notifyEnabled(ListKind.note),
+            onChanged: (v) => st.setNotify(ListKind.note, v),
+          ),
           _section('App'),
           ListTile(
             contentPadding: EdgeInsets.zero,

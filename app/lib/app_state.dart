@@ -277,6 +277,11 @@ class AppState extends ChangeNotifier {
   /// Einkaufsliste bzw. ein ToDo-Bereich der Übersicht (mit Filter „Für mich“).
   List<Item> visibleItems(ListKind l) => listItems(l);
 
+  List<Item> visibleTomorrow() {
+    final all = tomorrowTodos(items, clock());
+    return (onlyMine && uid != null) ? all.where((i) => isForMe(i, uid!)).toList() : all;
+  }
+
   List<Item> visibleTodos(TodoScope scope) {
     final all = todosFor(items, scope, clock());
     return (onlyMine && uid != null) ? all.where((i) => isForMe(i, uid!)).toList() : all;
@@ -293,9 +298,10 @@ class AppState extends ChangeNotifier {
     String text, {
     List<Member> assignees = const [],
     TodoScope scope = TodoScope.day,
+    bool tomorrow = false,
   }) async {
     final sc = scope;
-    final now = clock();
+    final now = tomorrow && scope == TodoScope.day ? tomorrowOf(clock()) : clock();
     final t = text.trim();
     final m = me, c = code;
     if (t.isEmpty || m == null || c == null) return;
@@ -395,13 +401,13 @@ class AppState extends ChangeNotifier {
 
   Future<void> edit(Item i, String text) async {
     final c = code;
-    if (c == null || text.trim().isEmpty) return;
+    if (c == null || text.trim().isEmpty || !canDelete(i, uid)) return;
     await backend.editItem(c, i.id, text.trim());
   }
 
   Future<void> delete(Item i) async {
     final c = code;
-    if (c == null) return;
+    if (c == null || !canDelete(i, uid)) return;
     await backend.deleteItem(c, i.id);
   }
 

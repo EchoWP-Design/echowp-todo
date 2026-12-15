@@ -60,13 +60,17 @@ service cloud.firestore {
           && request.resource.data.name is string && request.resource.data.name.size() <= 80;
       }
 
+      // Hinweise (list == 'note') darf nur die Person ändern oder löschen, die sie geschrieben hat
       match /items/{iid} {
-        allow read, delete: if isMember(fid);
+        allow read: if isMember(fid);
+        allow delete: if isMember(fid)
+          && (resource.data.list != 'note' || resource.data.createdBy == request.auth.uid);
         allow create: if isMember(fid)
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.text is string && request.resource.data.text.size() <= 200;
         allow update: if isMember(fid)
-          && request.resource.data.createdBy == resource.data.createdBy;
+          && request.resource.data.createdBy == resource.data.createdBy
+          && (resource.data.list != 'note' || resource.data.createdBy == request.auth.uid);
       }
     }
   }
