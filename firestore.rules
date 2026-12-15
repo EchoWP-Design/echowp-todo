@@ -64,13 +64,13 @@ service cloud.firestore {
       match /items/{iid} {
         allow read: if isMember(fid);
         allow delete: if isMember(fid)
-          && (resource.data.list != 'note' || resource.data.createdBy == request.auth.uid);
+          && (resource.data.get('list', 'todo') != 'note' || resource.data.createdBy == request.auth.uid);
         allow create: if isMember(fid)
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.text is string && request.resource.data.text.size() <= 200;
         allow update: if isMember(fid)
           && request.resource.data.createdBy == resource.data.createdBy
-          && (resource.data.list != 'note' || resource.data.createdBy == request.auth.uid);
+          && (resource.data.get('list', 'todo') != 'note' || resource.data.createdBy == request.auth.uid);
       }
     }
   }
