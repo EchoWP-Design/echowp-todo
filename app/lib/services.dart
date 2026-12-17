@@ -29,6 +29,7 @@ class Keys {
   static String seen(ListKind l) => 'seen_${l.id}';
   static String notify(ListKind l) => 'notify_${l.id}';
   static const lastUpdateCheck = 'last_update_check';
+  static const updateFound = 'update_gefunden';
   static const reminded = 'reminded_keys';
   static const whatsNewSeen = 'neu_gesehen';
 }
@@ -66,7 +67,7 @@ String widgetJson(List<Item> items, ListKind list, {int max = 12, DateTime? now}
               ? [
                   ...todosFor(items, TodoScope.day, n),
                   ...todosFor(items, TodoScope.week, n),
-                  ...tomorrowTodos(items, n),
+                  ...upcomingTodos(items, n),
                 ]
               : sortedItems(items, list))
           .where((i) => !i.done)
@@ -75,7 +76,7 @@ String widgetJson(List<Item> items, ListKind list, {int max = 12, DateTime? now}
     var t = i.assignees.isEmpty ? i.text : '${i.text} → ${i.assignees.map((m) => m.name).join(', ')}';
     if (i.list == ListKind.todo && i.scope == TodoScope.week) t = '$t (Woche)';
     if (i.list == ListKind.todo && i.scope == TodoScope.day && i.periodKey.compareTo(dayKey(n)) > 0) {
-      t = '$t (morgen)';
+      t = i.periodKey == dayKey(tomorrowOf(n)) ? '$t (morgen)' : '$t (${shortDay(i.periodKey)})';
     }
     return dueState(i, n) == DueState.ok ? t : '⚠ $t';
   }

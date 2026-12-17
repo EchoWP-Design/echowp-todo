@@ -1,7 +1,7 @@
 name: echowp_todo
 description: EchoWP ToDo – gemeinsame ToDo- und Einkaufsliste für die Familie (Android).
 publish_to: 'none'
-version: 1.7.0+8
+version: 1.8.0+9
 
 environment:
   sdk: ^3.12.0

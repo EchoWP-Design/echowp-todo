@@ -9,7 +9,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 /// Version dieser App, muss zu `version:` in pubspec.yaml passen (Test prüft das).
-const appVersion = '1.7.0';
+const appVersion = '1.8.0';
 
 /// Build-Nummer (GitHub-Lauf), beim Bauen per `--dart-define=ECHOWP_BUILD=…` gesetzt.
 const appBuild = int.fromEnvironment('ECHOWP_BUILD');
@@ -37,6 +37,23 @@ class ReleaseInfo {
   String get label => 'v$version (Build $build)';
 
   String? get apkUrl => assets['EchoWP-ToDo.apk'];
+
+  String encode() => jsonEncode({'tag': tag, 'version': version, 'build': build, 'page': pageUrl, 'assets': assets});
+
+  static ReleaseInfo? tryDecode(String s) {
+    try {
+      final j = jsonDecode(s) as Map<String, dynamic>;
+      return ReleaseInfo(
+        tag: j['tag'] as String,
+        version: j['version'] as String,
+        build: (j['build'] as num).toInt(),
+        pageUrl: j['page'] as String,
+        assets: Map<String, String>.from(j['assets'] as Map),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 class Updater {

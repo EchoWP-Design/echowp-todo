@@ -28,6 +28,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   StreamSubscription<Uri>? _launchSub;
   ReleaseInfo? _update;
 
+  /// „Später“ gedrückt: bis zum nächsten Start der App nicht mehr zeigen.
+  bool _dismissed = false;
+
   @override
   void initState() {
     super.initState();
@@ -77,7 +80,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState s) {
     final st = context.read<AppState>();
     st.setForeground(s == AppLifecycleState.resumed);
-    if (s == AppLifecycleState.resumed) st.focus.resume();
+    if (s == AppLifecycleState.resumed) {
+      st.focus.resume();
+      _autoUpdateCheck();
+    }
   }
 
   void _onLaunch(Uri u) {
@@ -95,15 +101,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   /// Einmal am Tag still nach einer neuen Version schauen (wie bei den anderen EchoWP-Apps).
+  /// Bei jedem Öffnen der App (höchstens alle 30 Minuten) nach einer neuen Version schauen.
+  /// Gefundene Version bleibt gemerkt, damit der Hinweis auch ohne Netz wieder erscheint.
   Future<void> _autoUpdateCheck() async {
-    if (appBuild == 0) return; // lokale Entwicklungs-/Testversion
     final st = context.read<AppState>();
+    if (st.build == 0) return; // lokale Entwicklungs-/Testversion
+    final known = st.prefs.getString(Keys.updateFound);
+    if (_update == null && known != null && !_dismissed) {
+      final r = ReleaseInfo.tryDecode(known);
+      if (r != null && Updater.isNewer(r, build: st.build)) setState(() => _update = r);
+    }
     final last = DateTime.tryParse(st.prefs.getString(Keys.lastUpdateCheck) ?? '');
-    if (last != null && DateTime.now().difference(last).inHours < 20) return;
+    if (last != null && DateTime.now().difference(last).inMinutes < 30) return;
     try {
-      final r = await Updater().latest();
+      final r = await st.updater.latest();
       await st.prefs.setString(Keys.lastUpdateCheck, DateTime.now().toIso8601String());
-      if (r != null && Updater.isNewer(r) && mounted) setState(() => _update = r);
+      if (r != null && Updater.isNewer(r, build: st.build)) {
+        await st.prefs.setString(Keys.updateFound, r.encode());
+        if (mounted && !_dismissed) setState(() => _update = r);
+      } else {
+        await st.prefs.remove(Keys.updateFound);
+        if (mounted) setState(() => _update = null);
+      }
     } catch (_) {}
   }
 
@@ -129,20 +148,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             if (_update != null)
               MaterialBanner(
+                key: const Key('update_banner'),
                 backgroundColor: echoYellow,
+                leading: const Icon(Icons.system_update, color: echoBlack),
                 content: Text(
-                  'Neue Version ${_update!.label} verfügbar',
-                  style: const TextStyle(color: echoBlack, fontWeight: FontWeight.w700),
+                  'Update verfügbar: ${_update!.label}',
+                  style: const TextStyle(color: echoBlack, fontWeight: FontWeight.w900),
                 ),
                 actions: [
                   TextButton(
-                    onPressed: () => setState(() => _update = null),
+                    onPressed: () => setState(() {
+                      _update = null;
+                      _dismissed = true;
+                    }),
                     child: const Text('Später', style: TextStyle(color: echoBlack)),
                   ),
                   TextButton(
+                    key: const Key('update_laden'),
                     onPressed: () => openUpdate(context, _update!),
                     child: const Text(
-                      'Laden',
+                      'Jetzt laden',
                       style: TextStyle(color: echoBlack, fontWeight: FontWeight.w900),
                     ),
                   ),
@@ -294,7 +319,8 @@ Future<void> showAddSheet(BuildContext context, ListKind list) {
       members: st.members,
       myUid: st.uid,
       week: weekNumber(st.clock()),
-      onAdd: (t, who, scope, tomorrow) => st.add(list, t, assignees: who, scope: scope, tomorrow: tomorrow),
+      today: st.clock(),
+      onAdd: (t, who, scope, offset) => st.add(list, t, assignees: who, scope: scope, dayOffset: offset),
       onScan: list == ListKind.shop
           ? (ctx) => scanAndAdd(ctx, st, scanner: st.barcodeScanner ?? openBarcodeScanner)
           : null,
@@ -307,7 +333,12 @@ class AddSheet extends StatefulWidget {
   final List<Member> members;
   final String? myUid;
   final int week;
-  final Future<void> Function(String text, List<Member> assignees, TodoScope scope, bool tomorrow) onAdd;
+
+  /// [dayOffset]: 0 = heute, 1 = morgen, 2–6 = gewählter Wochentag.
+  final Future<void> Function(String text, List<Member> assignees, TodoScope scope, int dayOffset) onAdd;
+
+  /// Heutiges Datum (für die Wochentags-Auswahl).
+  final DateTime? today;
 
   /// Einkaufsliste: Barcode scannen; liefert den eingetragenen Text.
   final Future<String?> Function(BuildContext context)? onScan;
@@ -319,6 +350,7 @@ class AddSheet extends StatefulWidget {
     this.members = const [],
     this.myUid,
     this.week = 0,
+    this.today,
   });
 
   @override
@@ -329,7 +361,7 @@ class _AddSheetState extends State<AddSheet> {
   final ctl = TextEditingController();
   Set<String> who = {};
   TodoScope scope = TodoScope.day;
-  bool tomorrow = false;
+  int offset = 0;
   String? hint;
 
   @override
@@ -337,6 +369,11 @@ class _AddSheetState extends State<AddSheet> {
     ctl.dispose();
     super.dispose();
   }
+
+  void _day(int n) => setState(() {
+    scope = TodoScope.day;
+    offset = n;
+  });
 
   Future<void> _submit({bool close = true}) async {
     final t = ctl.text.trim();
@@ -346,7 +383,7 @@ class _AddSheetState extends State<AddSheet> {
       return;
     }
     ctl.clear();
-    await widget.onAdd(t, widget.members.where((m) => who.contains(m.uid)).toList(), scope, tomorrow);
+    await widget.onAdd(t, widget.members.where((m) => who.contains(m.uid)).toList(), scope, offset);
     if (close && mounted) Navigator.pop(context);
   }
 
@@ -355,147 +392,168 @@ class _AddSheetState extends State<AddSheet> {
     final todo = widget.list == ListKind.todo;
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).viewInsets.bottom + 16),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(switch (widget.list) {
-              ListKind.todo => 'Neues ToDo',
-              ListKind.shop => 'Auf die Einkaufsliste',
-              ListKind.note => 'Neuer Hinweis',
-            }, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('eingabe'),
-              controller: ctl,
-              autofocus: true,
-              textCapitalization: TextCapitalization.sentences,
-              maxLength: 120,
-              decoration: InputDecoration(
-                labelText: switch (widget.list) {
-                  ListKind.todo => 'Was ist zu tun?',
-                  ListKind.shop => 'Was fehlt? (z. B. 2× Milch)',
-                  ListKind.note => 'Was sollen alle wissen? (z. B. Heute kein Internet)',
-                },
-              ),
-              textInputAction: widget.list == ListKind.shop ? TextInputAction.next : TextInputAction.done,
-              onSubmitted: (_) => _submit(close: widget.list != ListKind.shop),
-            ),
-            if (widget.onScan != null) ...[
-              OutlinedButton.icon(
-                key: const Key('scannen'),
-                icon: const Icon(Icons.qr_code_scanner),
-                label: const Text('Barcode scannen'),
-                onPressed: () async {
-                  final added = await widget.onScan!(context);
-                  if (added != null && mounted) setState(() => hint = '✓ $added eingetragen');
-                },
-              ),
-              if (hint != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    hint!,
-                    key: const Key('scan_hinweis'),
-                    style: const TextStyle(color: echoYellow, fontSize: 12),
-                  ),
-                ),
-            ],
-            if (todo) ...[
-              const Text('Bausteine', style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final (n, tpl) in todoTemplates.indexed)
-                    ActionChip(
-                      key: Key('baustein_$n'),
-                      label: Text(tpl, style: const TextStyle(fontSize: 13)),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        final (text, cursor) = applyTemplate(tpl);
-                        ctl.value = TextEditingValue(
-                          text: text,
-                          selection: TextSelection.collapsed(offset: cursor),
-                        );
-                        setState(
-                          () => hint = tpl.contains(templateGap) ? 'Was soll gelernt werden? Vorne eintippen.' : null,
-                        );
+                  Text(switch (widget.list) {
+                    ListKind.todo => 'Neues ToDo',
+                    ListKind.shop => 'Auf die Einkaufsliste',
+                    ListKind.note => 'Neuer Hinweis',
+                  }, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 12),
+                  TextField(
+                    key: const Key('eingabe'),
+                    controller: ctl,
+                    autofocus: true,
+                    textCapitalization: TextCapitalization.sentences,
+                    maxLength: 120,
+                    decoration: InputDecoration(
+                      labelText: switch (widget.list) {
+                        ListKind.todo => 'Was ist zu tun?',
+                        ListKind.shop => 'Was fehlt? (z. B. 2× Milch)',
+                        ListKind.note => 'Was sollen alle wissen? (z. B. Heute kein Internet)',
                       },
                     ),
+                    textInputAction: widget.list == ListKind.shop ? TextInputAction.next : TextInputAction.done,
+                    onSubmitted: (_) => _submit(close: widget.list != ListKind.shop),
+                  ),
+                  if (widget.onScan != null) ...[
+                    OutlinedButton.icon(
+                      key: const Key('scannen'),
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: const Text('Barcode scannen'),
+                      onPressed: () async {
+                        final added = await widget.onScan!(context);
+                        if (added != null && mounted) setState(() => hint = '✓ $added eingetragen');
+                      },
+                    ),
+                    if (hint != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          hint!,
+                          key: const Key('scan_hinweis'),
+                          style: const TextStyle(color: echoYellow, fontSize: 12),
+                        ),
+                      ),
+                  ],
+                  if (todo) ...[
+                    const Text('Bausteine', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final (n, tpl) in todoTemplates.indexed)
+                          ActionChip(
+                            key: Key('baustein_$n'),
+                            label: Text(tpl, style: const TextStyle(fontSize: 13)),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              final (text, cursor) = applyTemplate(tpl);
+                              ctl.value = TextEditingValue(
+                                text: text,
+                                selection: TextSelection.collapsed(offset: cursor),
+                              );
+                              setState(
+                                () => hint = tpl.contains(templateGap)
+                                    ? 'Was soll gelernt werden? Vorne eintippen.'
+                                    : null,
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                    if (hint != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(hint!, style: const TextStyle(color: echoYellow, fontSize: 12)),
+                      ),
+                    const SizedBox(height: 10),
+                    const Text('Bis wann?', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          key: const Key('neu_heute'),
+                          avatar: const Icon(Icons.today, size: 16),
+                          label: const Text('Heute'),
+                          selected: scope == TodoScope.day && offset == 0,
+                          onSelected: (_) => _day(0),
+                        ),
+                        ChoiceChip(
+                          key: const Key('neu_morgen'),
+                          avatar: const Icon(Icons.event, size: 16),
+                          label: const Text('Morgen'),
+                          selected: scope == TodoScope.day && offset == 1,
+                          onSelected: (_) => _day(1),
+                        ),
+                        ChoiceChip(
+                          key: const Key('neu_woche'),
+                          avatar: const Icon(Icons.date_range, size: 16),
+                          label: Text('Diese Woche (KW ${widget.week})'),
+                          selected: scope == TodoScope.week,
+                          onSelected: (_) => setState(() {
+                            scope = TodoScope.week;
+                            offset = 0;
+                          }),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    const Text('oder an einem Tag:', style: TextStyle(color: echoMuted, fontSize: 12)),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (var n = 2; n <= maxDayOffset; n++)
+                          ChoiceChip(
+                            key: Key('neu_tag_$n'),
+                            visualDensity: VisualDensity.compact,
+                            label: Text(shortDay(dayKey(dayIn(widget.today ?? DateTime.now(), n)))),
+                            selected: scope == TodoScope.day && offset == n,
+                            onSelected: (_) => _day(n),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (todo && widget.members.length > 1) ...[
+                    const Text('Für wen? (mehrere möglich)', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 6),
+                    AssigneeChips(
+                      members: widget.members,
+                      myUid: widget.myUid,
+                      selected: who,
+                      onChanged: (v) => setState(() => who = v),
+                    ),
+                  ],
                 ],
               ),
-              if (hint != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(hint!, style: const TextStyle(color: echoYellow, fontSize: 12)),
-                ),
-              const SizedBox(height: 10),
-              const Text('Bis wann?', style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                children: [
-                  ChoiceChip(
-                    key: const Key('neu_heute'),
-                    avatar: const Icon(Icons.today, size: 16),
-                    label: const Text('Heute'),
-                    selected: scope == TodoScope.day && !tomorrow,
-                    onSelected: (_) => setState(() {
-                      scope = TodoScope.day;
-                      tomorrow = false;
-                    }),
-                  ),
-                  ChoiceChip(
-                    key: const Key('neu_morgen'),
-                    avatar: const Icon(Icons.event, size: 16),
-                    label: const Text('Morgen'),
-                    selected: scope == TodoScope.day && tomorrow,
-                    onSelected: (_) => setState(() {
-                      scope = TodoScope.day;
-                      tomorrow = true;
-                    }),
-                  ),
-                  ChoiceChip(
-                    key: const Key('neu_woche'),
-                    avatar: const Icon(Icons.date_range, size: 16),
-                    label: Text('Diese Woche (KW ${widget.week})'),
-                    selected: scope == TodoScope.week,
-                    onSelected: (_) => setState(() {
-                      scope = TodoScope.week;
-                      tomorrow = false;
-                    }),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-            ],
-            if (todo && widget.members.length > 1) ...[
-              const Text('Für wen? (mehrere möglich)', style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 6),
-              AssigneeChips(
-                members: widget.members,
-                myUid: widget.myUid,
-                selected: who,
-                onChanged: (v) => setState(() => who = v),
-              ),
-            ],
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                if (widget.list == ListKind.shop)
-                  const Expanded(
-                    child: Text('Enter = nächster Artikel', style: TextStyle(color: echoMuted, fontSize: 12)),
-                  )
-                else
-                  const Spacer(),
-                FilledButton(key: const Key('hinzufuegen'), onPressed: _submit, child: const Text('Hinzufügen')),
-              ],
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              if (widget.list == ListKind.shop)
+                const Expanded(
+                  child: Text('Enter = nächster Artikel', style: TextStyle(color: echoMuted, fontSize: 12)),
+                )
+              else
+                const Spacer(),
+              FilledButton(key: const Key('hinzufuegen'), onPressed: _submit, child: const Text('Hinzufügen')),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -574,9 +632,13 @@ class OverviewPage extends StatelessWidget {
     final now = st.clock();
     final day = st.visibleTodos(TodoScope.day);
     final week = st.visibleTodos(TodoScope.week);
-    final tomorrow = st.visibleTomorrow();
+    final upcoming = st.visibleUpcoming();
+    final days = <String, List<Item>>{};
+    for (final i in upcoming) {
+      (days[i.periodKey] ??= []).add(i);
+    }
     final hints = notes(st.items);
-    final doneCount = [...day, ...week, ...tomorrow].where((i) => i.done).length;
+    final doneCount = [...day, ...week, ...upcoming].where((i) => i.done).length;
     final kw = weekNumber(now);
     final sunday = weekDeadline(weekKey(now)).subtract(const Duration(days: 1));
 
@@ -653,8 +715,15 @@ class OverviewPage extends StatelessWidget {
           day,
           st.onlyMine ? 'Heute nichts für dich. Herrlich!' : 'Nichts zu tun. Herrlich!',
         ),
-        if (tomorrow.isNotEmpty)
-          section('morgen', Icons.event, 'Morgen', shortDay(dayKey(tomorrowOf(now))), tomorrow, ''),
+        for (final e in days.entries)
+          section(
+            e.key == dayKey(tomorrowOf(now)) ? 'morgen' : 'tag_${e.key}',
+            Icons.event,
+            dayTitle(e.key, now),
+            shortDay(e.key),
+            e.value,
+            '',
+          ),
         section(
           'woche',
           Icons.date_range,

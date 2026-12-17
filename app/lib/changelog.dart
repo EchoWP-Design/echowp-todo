@@ -10,6 +10,11 @@ class ChangelogEntry {
 }
 
 const changelog = [
+  ChangelogEntry('1.8.0', [
+    'ToDos für einen frei wählbaren Tag: „Bis wann?“ → „oder an einem Tag“, z. B. „Sa. 19.12.“',
+    'In der Übersicht steht jeder spätere Tag mit eigenem Abschnitt (Morgen, Freitag …)',
+    'Gelber Banner „Update verfügbar“: die App schaut bei jedem Öffnen nach einer neuen Version',
+  ]),
   ChangelogEntry('1.7.0', [
     'ToDos schon für morgen anlegen: „Bis wann?“ → „Morgen“',
     'Neuer Reiter „Hinweise“ für Infos an alle, z. B. „Heute kein Internet“ oder „Paketbote kommt“',

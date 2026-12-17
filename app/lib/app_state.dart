@@ -10,6 +10,7 @@ import 'backend.dart';
 import 'focus_timer.dart';
 import 'models.dart';
 import 'products.dart';
+import 'updater.dart';
 import 'services.dart';
 
 class AppState extends ChangeNotifier {
@@ -22,6 +23,10 @@ class AppState extends ChangeNotifier {
 
   /// Produktsuche im Internet (für Tests austauschbar).
   final ProductLookup lookup;
+
+  /// Update-Suche (für Tests austauschbar) und eigene Build-Nummer (0 = Entwicklungsversion).
+  Updater updater = Updater();
+  int build = appBuild;
 
   /// Kamera-Scanner; in Tests ersetzt (null = echte Kamera).
   Future<String?> Function(BuildContext context)? barcodeScanner;
@@ -277,8 +282,8 @@ class AppState extends ChangeNotifier {
   /// Einkaufsliste bzw. ein ToDo-Bereich der Übersicht (mit Filter „Für mich“).
   List<Item> visibleItems(ListKind l) => listItems(l);
 
-  List<Item> visibleTomorrow() {
-    final all = tomorrowTodos(items, clock());
+  List<Item> visibleUpcoming() {
+    final all = upcomingTodos(items, clock());
     return (onlyMine && uid != null) ? all.where((i) => isForMe(i, uid!)).toList() : all;
   }
 
@@ -298,10 +303,10 @@ class AppState extends ChangeNotifier {
     String text, {
     List<Member> assignees = const [],
     TodoScope scope = TodoScope.day,
-    bool tomorrow = false,
+    int dayOffset = 0,
   }) async {
     final sc = scope;
-    final now = tomorrow && scope == TodoScope.day ? tomorrowOf(clock()) : clock();
+    final now = scope == TodoScope.day ? dayIn(clock(), dayOffset.clamp(0, maxDayOffset)) : clock();
     final t = text.trim();
     final m = me, c = code;
     if (t.isEmpty || m == null || c == null) return;
