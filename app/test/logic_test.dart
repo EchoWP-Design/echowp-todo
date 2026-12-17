@@ -311,4 +311,55 @@ void main() {
     expect(whatsNew('1.6.0', null, isUpdate: true).map((e) => e.version), ['1.6.0']);
     expect(whatsNew('1.6.0', '1.4.0', isUpdate: true).map((e) => e.version), ['1.6.0', '1.5.0']);
   });
+
+  test('Geburtstage: 7 Tage vorher sichtbar, am Tag danach weg, Alter und Format', () {
+    const anna = Birthday(id: 'a', name: 'Anna', year: 1980, month: 12, day: 24);
+    const ben = Birthday(id: 'b', name: 'Ben', year: 2010, month: 12, day: 24);
+    const carla = Birthday(id: 'c', name: 'Carla', year: 1990, month: 1, day: 2);
+    const dora = Birthday(id: 'd', name: 'Dora', year: 2024, month: 12, day: 18);
+    final all = [anna, ben, carla, dora];
+
+    // 16.12.: Dora (18.12.) in 2 Tagen; Anna/Ben (24.12.) erst in 8 Tagen → noch nicht
+    var h = upcomingBirthdays(all, DateTime(2026, 12, 16, 9));
+    expect(h.map(birthdayLine), ['Fr. 18.12. – Dora – 2 Jahre']);
+
+    // 17.12.: Dora morgen, Anna und Ben genau 7 Tage vorher → untereinander, nach Datum
+    h = upcomingBirthdays(all, DateTime(2026, 12, 17, 23, 59));
+    expect(h.map(birthdayLine), [
+      'Morgen – Dora – 2 Jahre',
+      'Do. 24.12. – Anna – 46 Jahre',
+      'Do. 24.12. – Ben – 16 Jahre',
+    ]);
+
+    // Am Geburtstag: „Heute“; am Tag danach verschwunden
+    expect(upcomingBirthdays(all, DateTime(2026, 12, 18)).first.daysLeft, 0);
+    expect(birthdayLine(upcomingBirthdays(all, DateTime(2026, 12, 18)).first), 'Heute – Dora – 2 Jahre');
+    expect(upcomingBirthdays(all, DateTime(2026, 12, 19)).map((x) => x.birthday.name), ['Anna', 'Ben']);
+    expect(upcomingBirthdays(all, DateTime(2026, 12, 26)).map((x) => x.birthday.name), ['Carla']);
+
+    // Über den Jahreswechsel: Carla (2.1.) wird im neuen Jahr 37
+    final c = upcomingBirthdays([carla], DateTime(2026, 12, 28)).single;
+    expect(c.daysLeft, 5);
+    expect(birthdayLine(c), 'Sa. 02.01. – Carla – 37 Jahre');
+    expect(ageText(1), '1 Jahr');
+
+    // 29.02. in Nicht-Schaltjahren am 28.02.
+    const e = Birthday(id: 'e', name: 'Emil', year: 2000, month: 2, day: 29);
+    expect(birthdayIn(e, 2027), DateTime(2027, 2, 28));
+    expect(birthdayIn(e, 2028), DateTime(2028, 2, 29));
+    expect(upcomingBirthdays([e], DateTime(2027, 2, 28)).single.daysLeft, 0);
+
+    // Aus Firestore lesen, kaputte Daten ignorieren
+    expect(Birthday.fromMap('x', {'name': 'Anna', 'year': 1980, 'month': 12, 'day': 24})!.dateText, '24.12.1980');
+    expect(Birthday.fromMap('x', {'name': 'Anna', 'year': 1980, 'month': 2, 'day': 31}), isNull);
+    expect(Birthday.fromMap('x', {'name': 'Anna'}), isNull);
+  });
+
+  test('Geburtstage als Liste einfügen', () {
+    final (ok, bad) = parseBirthdays(
+      'Anna 24.12.1980, Opa Bernd 05.03.1954\nCarla: 2.1.1990; Quatsch; Dora 31.02.2000',
+    );
+    expect(ok.map((b) => '${b.name}|${b.dateText}'), ['Anna|24.12.1980', 'Opa Bernd|05.03.1954', 'Carla|02.01.1990']);
+    expect(bad, ['Quatsch', 'Dora 31.02.2000']);
+  });
 }

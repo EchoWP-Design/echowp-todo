@@ -43,6 +43,11 @@ abstract class Backend {
   Future<void> saveProduct(String code, String barcode, String name);
   Future<void> subscribePush(String code);
   Future<void> unsubscribePush(String code);
+
+  /// Feste Geburtstage der Familie.
+  Stream<List<Birthday>> birthdays(String code);
+  Future<void> addBirthday(String code, Birthday b);
+  Future<void> deleteBirthday(String code, String id);
 }
 
 /// Firebase-Konfiguration kommt beim Bauen aus dem GitHub-Secret GOOGLE_SERVICES_JSON
@@ -186,6 +191,17 @@ class FirebaseBackend implements Backend {
 
   @override
   Future<void> unsubscribePush(String code) => FirebaseMessaging.instance.unsubscribeFromTopic(pushTopic(code));
+
+  @override
+  Stream<List<Birthday>> birthdays(String code) => _fam(
+    code,
+  ).collection('birthdays').snapshots().map((s) => [for (final d in s.docs) ?Birthday.fromMap(d.id, d.data())]);
+
+  @override
+  Future<void> addBirthday(String code, Birthday b) => _fam(code).collection('birthdays').add(b.toMap());
+
+  @override
+  Future<void> deleteBirthday(String code, String id) => _fam(code).collection('birthdays').doc(id).delete();
 }
 
 /// Speicher-Ersatz ohne Netz: für Tests und die Vorschau ohne Firebase-Konfiguration.
@@ -346,4 +362,24 @@ class MemoryBackend implements Backend {
 
   @override
   Future<void> unsubscribePush(String code) async => subscribed.remove(code);
+
+  final _birthdays = <String, Map<String, Birthday>>{};
+  final _birthdayCtl = StreamController<String>.broadcast();
+
+  @override
+  Stream<List<Birthday>> birthdays(String code) =>
+      _watch(_birthdayCtl, code, () => (_birthdays[code] ?? {}).values.toList());
+
+  @override
+  Future<void> addBirthday(String code, Birthday b) async {
+    final id = 'b${_next++}';
+    (_birthdays[code] ??= {})[id] = Birthday(id: id, name: b.name, year: b.year, month: b.month, day: b.day);
+    _birthdayCtl.add(code);
+  }
+
+  @override
+  Future<void> deleteBirthday(String code, String id) async {
+    _birthdays[code]?.remove(id);
+    _birthdayCtl.add(code);
+  }
 }

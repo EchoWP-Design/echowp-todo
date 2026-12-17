@@ -11,6 +11,7 @@ import '../models.dart';
 import '../services.dart';
 import '../theme.dart';
 import '../updater.dart';
+import 'birthdays_screen.dart';
 import 'common.dart';
 import 'focus_screen.dart';
 import 'scan_screen.dart';
@@ -638,6 +639,7 @@ class OverviewPage extends StatelessWidget {
       (days[i.periodKey] ??= []).add(i);
     }
     final hints = notes(st.items);
+    final birthdays = st.birthdayHints;
     final doneCount = [...day, ...week, ...upcoming].where((i) => i.done).length;
     final kw = weekNumber(now);
     final sunday = weekDeadline(weekKey(now)).subtract(const Duration(days: 1));
@@ -692,7 +694,7 @@ class OverviewPage extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 96),
       children: [
         const _FocusButton(),
-        if (hints.isNotEmpty) ...[
+        if (hints.isNotEmpty || birthdays.isNotEmpty) ...[
           Padding(
             key: const Key('abschnitt_hinweise'),
             padding: const EdgeInsets.fromLTRB(20, 14, 16, 6),
@@ -704,6 +706,7 @@ class OverviewPage extends StatelessWidget {
               ],
             ),
           ),
+          for (final b in birthdays) BirthdayTile(hint: b, key: ValueKey('ue_geb_${b.birthday.id}')),
           for (final i in hints) NoteTile(item: i, key: ValueKey('ue_${i.id}')),
         ],
         if (st.members.length > 1) const _MineFilter(),
@@ -762,7 +765,9 @@ class NotesPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
     final list = notes(st.items);
-    if (list.isEmpty) {
+    final birthdays = st.birthdayHints;
+    const manage = _BirthdaysButton();
+    if (list.isEmpty && birthdays.isEmpty) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(32),
@@ -778,6 +783,8 @@ class NotesPage extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: TextStyle(color: echoMuted),
               ),
+              SizedBox(height: 16),
+              manage,
             ],
           ),
         ),
@@ -786,6 +793,7 @@ class NotesPage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(top: 8, bottom: 96),
       children: [
+        for (final b in birthdays) BirthdayTile(hint: b, key: ValueKey('geb_${b.birthday.id}')),
         for (final i in list) NoteTile(item: i, key: ValueKey(i.id)),
         const Padding(
           padding: EdgeInsets.fromLTRB(20, 8, 20, 0),
@@ -794,9 +802,26 @@ class NotesPage extends StatelessWidget {
             style: TextStyle(color: echoMuted, fontSize: 12),
           ),
         ),
+        const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: Center(child: manage),
+        ),
       ],
     );
   }
+}
+
+/// Knopf „Geburtstage“ im Reiter Hinweise: feste Geburtstage eintragen und löschen.
+class _BirthdaysButton extends StatelessWidget {
+  const _BirthdaysButton();
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+    key: const Key('geburtstage_verwalten'),
+    icon: const Icon(Icons.cake_outlined),
+    label: const Text('Geburtstage'),
+    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BirthdaysScreen())),
+  );
 }
 
 /// Ein Hinweis: ohne Haken; ändern und löschen nur durch die Person, die ihn geschrieben hat.

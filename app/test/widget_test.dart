@@ -9,6 +9,7 @@ import 'package:echowp_todo/backend.dart';
 import 'package:echowp_todo/focus_timer.dart';
 import 'package:echowp_todo/main.dart';
 import 'package:echowp_todo/models.dart';
+import 'package:echowp_todo/screens/birthdays_screen.dart';
 import 'package:echowp_todo/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -749,5 +750,54 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const Key('update_banner')), findsOneWidget);
     expect(calls, 1);
+  });
+
+  testWidgets('Geburtstage: eintragen, 7 Tage vorher in Hinweisen und Übersicht', (t) async {
+    phone(t);
+    final (st, backend, _) = await makeState(joined: true);
+    st.clock = () => DateTime(2026, 12, 17, 18);
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('abschnitt_hinweise')), findsNothing);
+
+    st.selectTab(ListKind.note);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('geburtstage_verwalten')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('geburtstage_liste')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('geb_liste_text')), 'Anna 24.12.1980, Ben 24.12.2010, Carla 02.01.1990');
+    await t.tap(find.byKey(const Key('geb_liste_speichern')));
+    await t.pumpAndSettle();
+    expect(st.birthdays.length, 3);
+    expect(find.text('3 Geburtstage eingetragen'), findsOneWidget);
+
+    // Einzeln, doppelt wird übersprungen
+    await t.tap(find.byKey(const Key('geburtstag_neu')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('geb_name')), 'Anna');
+    await t.enterText(find.byKey(const Key('geb_datum')), '24.12.1980');
+    await t.tap(find.byKey(const Key('geb_speichern')));
+    await t.pumpAndSettle();
+    expect(st.birthdays.length, 3);
+
+    Navigator.of(t.element(find.byType(BirthdaysScreen))).pop();
+    await t.pumpAndSettle();
+    expect(find.text('Do. 24.12. – Anna – 46 Jahre'), findsOneWidget);
+    expect(find.text('Do. 24.12. – Ben – 16 Jahre'), findsOneWidget);
+    expect(find.textContaining('Carla'), findsNothing);
+
+    st.selectTab(ListKind.todo);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('abschnitt_hinweise')), findsOneWidget);
+    expect(find.text('Do. 24.12. – Anna – 46 Jahre'), findsOneWidget);
+
+    // Löschen
+    final ben = st.birthdays.firstWhere((b) => b.name == 'Ben');
+    await st.deleteBirthday(ben);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Ben'), findsNothing);
+    expect(st.items, isEmpty, reason: 'Geburtstage sind keine Einträge');
+    expect(backend.subscribed, isNotEmpty);
   });
 }

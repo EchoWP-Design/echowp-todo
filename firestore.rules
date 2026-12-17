@@ -60,6 +60,18 @@ service cloud.firestore {
           && request.resource.data.name is string && request.resource.data.name.size() <= 80;
       }
 
+      // Feste Geburtstage der Familie (stehen 7 Tage vorher in den Hinweisen)
+      match /birthdays/{bid} {
+        allow read, delete: if isMember(fid);
+        allow create: if isMember(fid)
+          && request.resource.data.keys().hasOnly(['name', 'year', 'month', 'day'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 30
+          && request.resource.data.year is int && request.resource.data.month is int
+          && request.resource.data.day is int;
+        allow update: if false;
+      }
+
       // Hinweise (list == 'note') darf nur die Person ändern oder löschen, die sie geschrieben hat
       match /items/{iid} {
         allow read: if isMember(fid);
