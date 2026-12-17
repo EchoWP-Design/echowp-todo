@@ -10,6 +10,10 @@ class ChangelogEntry {
 }
 
 const changelog = [
+  ChangelogEntry('1.9.0', [
+    'Geburtstage in den Hinweisen: 7 Tage vorher erscheint „Wann – Name – Alter“, am Tag danach verschwindet er von selbst',
+    'Geburtstage eintragen: Reiter „Hinweise“ → unten „Geburtstage“, einzeln oder als ganze Liste',
+  ]),
   ChangelogEntry('1.8.0', [
     'ToDos für einen frei wählbaren Tag: „Bis wann?“ → „oder an einem Tag“, z. B. „Sa. 19.12.“',
     'In der Übersicht steht jeder spätere Tag mit eigenem Abschnitt (Morgen, Freitag …)',

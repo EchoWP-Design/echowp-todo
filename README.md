@@ -4,7 +4,7 @@
 
 Gemeinsame **ToDo-Liste** und **Einkaufsliste** für die ganze Familie – auf allen Android-Handys synchron.
 
-**Aktuelle Version: 1.8.0**
+**Aktuelle Version: 1.9.0**
 
 **Download:** [EchoWP-ToDo.apk](https://github.com/EchoWP-Design/echowp-todo/releases/latest/download/EchoWP-ToDo.apk)
 
@@ -42,6 +42,7 @@ GitHub-Secrets: `GOOGLE_SERVICES_JSON` (Inhalt der Firebase-Datei google-service
 
 ## Versionsverlauf
 
+- **1.9.0** – Feste Geburtstage der Familie stehen ab 7 Tage vorher in den Hinweisen („Wann – Name – Alter“) und verschwinden am Tag danach. Eintragen im Reiter „Hinweise“ → „Geburtstage“. Neue Firebase-Regeln nötig.
 - **1.8.0** – ToDos für einen frei wählbaren Wochentag (bis 6 Tage im Voraus), eigener Abschnitt je Tag in der Übersicht; Banner „Update verfügbar“ bei jedem Öffnen der App.
 - **1.7.0** – ToDos für morgen; neuer Reiter „Hinweise“ (auch in der Übersicht), nur die Person, die sie geschrieben hat, kann sie löschen. Neue Firebase-Regeln nötig.
 - **1.6.0** – Barcode-Scanner für die Einkaufsliste mit Anzahl; Familie merkt sich gescannte Produkte. Neue Firebase-Regeln nötig.

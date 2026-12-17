@@ -468,3 +468,117 @@ const todoTemplates = <String>[
   final text = template.replaceFirst('$templateGap ', '').replaceFirst(templateGap, '');
   return (gap == 0 ? ' $text' : text, gap);
 }
+
+// ---------- Geburtstage ----------
+
+/// Fester Geburtstag der Familie (liegt in Firestore unter `families/{code}/birthdays`,
+/// nicht im Code, weil das Repo öffentlich ist).
+class Birthday {
+  final String id;
+  final String name;
+  final int year;
+  final int month;
+  final int day;
+  const Birthday({required this.id, required this.name, required this.year, required this.month, required this.day});
+
+  Map<String, dynamic> toMap() => {'name': name, 'year': year, 'month': month, 'day': day};
+
+  static Birthday? fromMap(String id, Map<String, dynamic> m) {
+    final name = m['name'], y = m['year'], mo = m['month'], d = m['day'];
+    if (name is! String || y is! int || mo is! int || d is! int) return null;
+    if (!_validDate(y, mo, d)) return null;
+    return Birthday(id: id, name: name, year: y, month: mo, day: d);
+  }
+
+  /// „09.03.1979“
+  String get dateText => '${_two(day)}.${_two(month)}.$year';
+}
+
+bool _validDate(int y, int m, int d) {
+  if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1) return false;
+  final dt = DateTime(y, m, d);
+  return dt.month == m && dt.day == d;
+}
+
+/// Geburtstag im Jahr [year]; der 29.02. fällt in Nicht-Schaltjahren auf den 28.02.
+DateTime birthdayIn(Birthday b, int year) {
+  if (b.month == 2 && b.day == 29 && DateTime(year, 2, 29).month != 2) return DateTime(year, 2, 28);
+  return DateTime(year, b.month, b.day);
+}
+
+/// Ab so vielen Tagen vorher steht ein Geburtstag in den Hinweisen.
+const birthdayLeadDays = 7;
+
+/// Ein anstehender Geburtstag: wann, wer, wie alt.
+class BirthdayHint {
+  final Birthday birthday;
+  final DateTime date;
+  final int daysLeft;
+  final int age;
+  const BirthdayHint(this.birthday, this.date, this.daysLeft, this.age);
+}
+
+/// Geburtstage von heute bis [birthdayLeadDays] Tage voraus, nach Datum sortiert.
+/// Am Tag nach dem Geburtstag verschwindet er von selbst.
+List<BirthdayHint> upcomingBirthdays(Iterable<Birthday> list, DateTime now) {
+  final today = DateTime(now.year, now.month, now.day);
+  final out = <BirthdayHint>[];
+  for (final b in list) {
+    var date = birthdayIn(b, today.year);
+    if (date.isBefore(today)) date = birthdayIn(b, today.year + 1);
+    // Kalendertage zählen (UTC, damit die Zeitumstellung nicht stört)
+    final days = DateTime.utc(
+      date.year,
+      date.month,
+      date.day,
+    ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+    if (days > birthdayLeadDays) continue;
+    final age = date.year - b.year;
+    if (age < 1) continue;
+    out.add(BirthdayHint(b, date, days, age));
+  }
+  out.sort((a, b) {
+    final c = a.daysLeft.compareTo(b.daysLeft);
+    return c != 0 ? c : a.birthday.name.compareTo(b.birthday.name);
+  });
+  return out;
+}
+
+/// „Heute“, „Morgen“ oder „Sa. 21.02.“
+String birthdayWhen(BirthdayHint h) => switch (h.daysLeft) {
+  0 => 'Heute',
+  1 => 'Morgen',
+  _ => shortDay(dayKey(h.date)),
+};
+
+/// „1 Jahr“, „48 Jahre“
+String ageText(int age) => age == 1 ? '1 Jahr' : '$age Jahre';
+
+/// Zeile im Format „Wann – Name – Alter“.
+String birthdayLine(BirthdayHint h) => '${birthdayWhen(h)} – ${h.birthday.name} – ${ageText(h.age)}';
+
+/// Liest eine eingefügte Liste, z. B. „Jan 09.03.1979, Opa Werner 05.03.1954“.
+/// Trennung per Zeilenumbruch, Komma oder Semikolon; Datum als TT.MM.JJJJ.
+/// Liefert die erkannten Einträge (ohne id) und die nicht erkannten Stücke.
+(List<Birthday>, List<String>) parseBirthdays(String text) {
+  final ok = <Birthday>[];
+  final bad = <String>[];
+  final re = RegExp(r'^(.*?)[\s:–-]*(\d{1,2})\.(\d{1,2})\.(\d{4})[\s:–-]*(.*?)$');
+  for (final raw in text.split(RegExp(r'[\n,;]'))) {
+    final part = raw.trim();
+    if (part.isEmpty) continue;
+    final m = re.firstMatch(part);
+    if (m == null) {
+      bad.add(part);
+      continue;
+    }
+    final name = '${m[1]!.trim()} ${m[5]!.trim()}'.trim();
+    final d = int.parse(m[2]!), mo = int.parse(m[3]!), y = int.parse(m[4]!);
+    if (name.isEmpty || name.length > 30 || !_validDate(y, mo, d)) {
+      bad.add(part);
+      continue;
+    }
+    ok.add(Birthday(id: '', name: name, year: y, month: mo, day: d));
+  }
+  return (ok, bad);
+}

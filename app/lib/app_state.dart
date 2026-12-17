@@ -38,6 +38,10 @@ class AppState extends ChangeNotifier {
   String? code;
   List<Member> members = const [];
   List<Item> items = const [];
+
+  /// Feste Geburtstage der Familie; [birthdayError]: Laden ging nicht (z. B. Firestore-Regeln fehlen).
+  List<Birthday> birthdays = const [];
+  String? birthdayError;
   bool loading = true;
 
   /// Gerade gegründete Familie: Startseite zeigt einmal den Code zum Teilen.
@@ -53,6 +57,7 @@ class AppState extends ChangeNotifier {
 
   StreamSubscription<List<Member>>? _memberSub;
   StreamSubscription<List<Item>>? _itemSub;
+  StreamSubscription<List<Birthday>>? _birthdaySub;
 
   bool get joined => code != null && me != null;
 
@@ -114,12 +119,27 @@ class AppState extends ChangeNotifier {
   Future<void> _listen() async {
     await _memberSub?.cancel();
     await _itemSub?.cancel();
+    await _birthdaySub?.cancel();
     final c = code!;
     _memberSub = backend.members(c).listen((m) {
       members = m;
       notifyListeners();
     }, onError: (Object e) => _fail(e));
     _itemSub = backend.items(c).listen(_onItems, onError: (Object e) => _fail(e));
+    // Eigener Kanal: ein Fehler hier (z. B. alte Firestore-Regeln) stört die Listen nicht.
+    _birthdaySub = backend
+        .birthdays(c)
+        .listen(
+          (b) {
+            birthdays = b;
+            birthdayError = null;
+            notifyListeners();
+          },
+          onError: (Object e) {
+            birthdayError = '$e';
+            notifyListeners();
+          },
+        );
     _markSeen(current);
     unawaited(_loadCreator());
   }
@@ -246,8 +266,10 @@ class AppState extends ChangeNotifier {
     if (c == null) return;
     unawaited(_memberSub?.cancel());
     unawaited(_itemSub?.cancel());
+    unawaited(_birthdaySub?.cancel());
     _memberSub = null;
     _itemSub = null;
+    _birthdaySub = null;
     try {
       await backend.unsubscribePush(c);
       if (u != null) await backend.removeMember(c, u);
@@ -262,6 +284,8 @@ class AppState extends ChangeNotifier {
     creator = null;
     members = const [];
     items = const [];
+    birthdays = const [];
+    birthdayError = null;
     await device.updateWidgets(const [], joined: false);
     notifyListeners();
   }
@@ -416,6 +440,30 @@ class AppState extends ChangeNotifier {
     await backend.deleteItem(c, i.id);
   }
 
+  /// Geburtstage, die gerade (bis 7 Tage voraus) in den Hinweisen stehen.
+  List<BirthdayHint> get birthdayHints => upcomingBirthdays(birthdays, clock());
+
+  /// Trägt Geburtstage ein; schon vorhandene (gleicher Name und Tag) werden übersprungen.
+  /// Liefert die Zahl der neu eingetragenen.
+  Future<int> addBirthdays(Iterable<Birthday> list) async {
+    final c = code;
+    if (c == null) return 0;
+    final known = {for (final b in birthdays) '${b.name.toLowerCase()}|${b.dateText}'};
+    var n = 0;
+    for (final b in list) {
+      if (!known.add('${b.name.toLowerCase()}|${b.dateText}')) continue;
+      await backend.addBirthday(c, b);
+      n++;
+    }
+    return n;
+  }
+
+  Future<void> deleteBirthday(Birthday b) async {
+    final c = code;
+    if (c == null) return;
+    await backend.deleteBirthday(c, b.id);
+  }
+
   Future<int> deleteDone(ListKind l) async {
     final c = code;
     if (c == null) return 0;
@@ -431,6 +479,7 @@ class AppState extends ChangeNotifier {
     focus.dispose();
     _memberSub?.cancel();
     _itemSub?.cancel();
+    _birthdaySub?.cancel();
     super.dispose();
   }
 }
