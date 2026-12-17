@@ -384,10 +384,34 @@ List<Item> todosFor(Iterable<Item> items, TodoScope scope, DateTime now) {
 /// Erster Moment des Folgetags (sommerzeitsicher).
 DateTime tomorrowOf(DateTime now) => DateTime(now.year, now.month, now.day + 1);
 
-/// ToDos, die schon für morgen angelegt sind.
-List<Item> tomorrowTodos(Iterable<Item> items, DateTime now) {
-  final k = dayKey(tomorrowOf(now));
-  return sortedItems(items, ListKind.todo).where((i) => i.scope == TodoScope.day && i.periodKey == k).toList();
+/// Tag in [offset] Tagen (0 = heute, 1 = morgen …), sommerzeitsicher.
+DateTime dayIn(DateTime now, int offset) => DateTime(now.year, now.month, now.day + offset);
+
+/// Wie viele Tage im Voraus ein Tages-ToDo angelegt werden kann (heute bis in 6 Tagen).
+const maxDayOffset = 6;
+
+/// Tages-ToDos für einen späteren Tag (morgen oder ein gewählter Wochentag), nach Tag sortiert.
+List<Item> upcomingTodos(Iterable<Item> items, DateTime now) {
+  final today = dayKey(now);
+  final list = sortedItems(
+    items,
+    ListKind.todo,
+  ).where((i) => i.scope == TodoScope.day && i.periodKey.compareTo(today) > 0).toList();
+  // stabil nach Tag sortieren (innerhalb eines Tages bleibt: offen vor erledigt)
+  final order = {for (final (n, i) in list.indexed) i.id: n};
+  return list..sort((a, b) {
+    final c = a.periodKey.compareTo(b.periodKey);
+    return c != 0 ? c : order[a.id]!.compareTo(order[b.id]!);
+  });
+}
+
+/// „Morgen“ bzw. Wochentag („Freitag“) für die Überschrift eines späteren Tages.
+String dayTitle(String key, DateTime now) {
+  if (key == dayKey(tomorrowOf(now))) return 'Morgen';
+  final d = DateTime.tryParse(key);
+  if (d == null) return key;
+  const names = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+  return names[d.weekday - 1];
 }
 
 /// Hinweise (bleiben, bis die Person, die sie geschrieben hat, sie löscht), neueste zuerst.

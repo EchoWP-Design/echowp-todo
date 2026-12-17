@@ -39,6 +39,15 @@ Item fremd(String id, ListKind l, String text, {String by = 'anna', String name 
       createdAt: DateTime.now().add(const Duration(seconds: 5)),
     );
 
+/// Tippt ein Element im (scrollbaren) Eingabefenster an, notfalls nach dem Hinscrollen.
+Future<void> tapIn(WidgetTester t, String key) async {
+  await t.pumpAndSettle(); // Textfeld scrollt nach der Eingabe erst zu sich zurück
+  final f = find.byKey(Key(key));
+  await Scrollable.ensureVisible(t.element(f), alignment: 0.5);
+  await t.pumpAndSettle();
+  await t.tap(find.byKey(Key(key)));
+}
+
 void phone(WidgetTester t) {
   t.view.physicalSize = const Size(420 * 3, 900 * 3);
   t.view.devicePixelRatio = 3;
@@ -102,7 +111,7 @@ void main() {
     await t.tap(find.byKey(const Key('neu')));
     await t.pumpAndSettle();
     await t.enterText(find.byKey(const Key('eingabe')), 'Müll rausbringen');
-    await t.tap(find.byKey(const Key('hinzufuegen')));
+    await tapIn(t, 'hinzufuegen');
     await t.pumpAndSettle();
     expect(find.text('Müll rausbringen'), findsOneWidget);
     expect(find.textContaining('erstellt von', findRichText: true), findsOneWidget);
@@ -188,11 +197,11 @@ void main() {
     await t.tap(find.byKey(const Key('neu')));
     await t.pumpAndSettle();
     await t.enterText(find.byKey(const Key('eingabe')), 'Zimmer aufräumen');
-    await t.tap(find.byKey(const Key('fuer_anna')));
+    await tapIn(t, 'fuer_anna');
     await t.pump();
-    await t.tap(find.byKey(const Key('fuer_ben')));
+    await tapIn(t, 'fuer_ben');
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('hinzufuegen')));
+    await tapIn(t, 'hinzufuegen');
     await t.pumpAndSettle();
     expect(st.items.single.assignees.map((m) => m.uid).toSet(), {'anna', 'ben'});
     expect(find.text('Anna'), findsOneWidget);
@@ -245,9 +254,9 @@ void main() {
       await t.tap(find.byKey(const Key('neu')));
       await t.pumpAndSettle();
       await t.enterText(find.byKey(const Key('eingabe')), text);
-      if (week) await t.tap(find.byKey(const Key('neu_woche')));
+      if (week) await tapIn(t, 'neu_woche');
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('hinzufuegen')));
+      await tapIn(t, 'hinzufuegen');
       await t.pumpAndSettle();
     }
 
@@ -306,7 +315,7 @@ void main() {
     expect(field.controller!.selection.baseOffset, 0);
     // Fach eintippen (wie die Tastatur an der Cursorposition)
     field.controller!.value = const TextEditingValue(text: 'Mathe lernen');
-    await t.tap(find.byKey(const Key('hinzufuegen')));
+    await tapIn(t, 'hinzufuegen');
     await t.pumpAndSettle();
     expect(st.items.single.text, 'Mathe lernen');
   });
@@ -601,9 +610,9 @@ void main() {
     await t.tap(find.byKey(const Key('neu')));
     await t.pumpAndSettle();
     await t.enterText(find.byKey(const Key('eingabe')), 'Mülltonne rausstellen');
-    await t.tap(find.byKey(const Key('neu_morgen')));
+    await tapIn(t, 'neu_morgen');
     await t.pump();
-    await t.tap(find.byKey(const Key('hinzufuegen')));
+    await tapIn(t, 'hinzufuegen');
     await t.pumpAndSettle();
     expect(st.items.single.periodKey, '2026-12-16');
     expect(find.byKey(const Key('abschnitt_morgen')), findsOneWidget);
@@ -633,7 +642,7 @@ void main() {
     expect(find.text('Neuer Hinweis'), findsOneWidget);
     expect(find.byKey(const Key('neu_heute')), findsNothing);
     await t.enterText(find.byKey(const Key('eingabe')), 'Heute kein Warmwasser');
-    await t.tap(find.byKey(const Key('hinzufuegen')));
+    await tapIn(t, 'hinzufuegen');
     await t.pumpAndSettle();
     final mine = st.items.single;
     expect(mine.list, ListKind.note);
@@ -664,5 +673,81 @@ void main() {
     await t.pumpAndSettle();
     expect(st.items.map((i) => i.id), ['n1']);
     expect(device.shown, isEmpty, reason: 'App im Vordergrund: keine Mitteilung');
+  });
+
+  testWidgets('ToDo für einen frei gewählten Wochentag: Abschnitt mit Wochentag, am Tag selbst unter „Heute“', (
+    t,
+  ) async {
+    phone(t);
+    final (st, _, _) = await makeState(joined: true);
+    var now = DateTime(2026, 12, 17, 18); // Donnerstag
+    st.clock = () => now;
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('neu')));
+    await t.pumpAndSettle();
+    expect(find.text('Sa. 19.12.'), findsOneWidget);
+    expect(find.text('Mi. 23.12.'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('eingabe')), 'Weihnachtsbaum holen');
+    await tapIn(t, 'neu_tag_2');
+    await t.pump();
+    await tapIn(t, 'hinzufuegen');
+    await t.pumpAndSettle();
+    expect(st.items.single.periodKey, '2026-12-19');
+    expect(st.items.single.scope, TodoScope.day);
+    expect(find.byKey(const Key('abschnitt_tag_2026-12-19')), findsOneWidget);
+    expect(find.text('Samstag'), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('anzahl_heute'))).data, '0');
+    expect(widgetJson(st.items, ListKind.todo, now: now), contains('Weihnachtsbaum holen (Sa. 19.12.)'));
+    // Freitag: noch nicht heute, jetzt „Morgen“
+    now = DateTime(2026, 12, 18, 8);
+    st.setOnlyMine(false);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('abschnitt_morgen')), findsOneWidget);
+    // Samstag: unter „Heute“
+    now = DateTime(2026, 12, 19, 8);
+    st.setOnlyMine(false);
+    await t.pumpAndSettle();
+    expect(t.widget<Text>(find.byKey(const Key('anzahl_heute'))).data, '1');
+    expect(find.byKey(const Key('abschnitt_tag_2026-12-19')), findsNothing);
+  });
+
+  testWidgets('Banner „Update verfügbar“ beim Öffnen, „Später“ blendet aus', (t) async {
+    phone(t);
+    final (st, _, _) = await makeState(joined: true);
+    var calls = 0;
+    st.build = 12;
+    st.updater = Updater(
+      client: MockClient((r) async {
+        calls++;
+        return http.Response(
+          jsonEncode([
+            {
+              'tag_name': 'v9.9.0-build-99',
+              'name': 'EchoWP ToDo v9.9.0 (Build 99)',
+              'html_url': 'https://github.com/EchoWP-Design/echowp-todo/releases/tag/v9.9.0-build-99',
+              'assets': [
+                {'name': 'EchoWP-ToDo.apk', 'browser_download_url': 'https://example.invalid/EchoWP-ToDo.apk'},
+              ],
+            },
+          ]),
+          200,
+        );
+      }),
+    );
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('update_banner')), findsOneWidget);
+    expect(find.text('Update verfügbar: v9.9.0 (Build 99)'), findsOneWidget);
+    expect(calls, 1);
+    await t.tap(find.text('Später'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('update_banner')), findsNothing);
+    // Neustart der App ohne Netz: gemerkte Version erscheint wieder, keine neue Abfrage (< 30 Min.)
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('update_banner')), findsOneWidget);
+    expect(calls, 1);
   });
 }
