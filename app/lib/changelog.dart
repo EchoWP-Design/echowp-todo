@@ -10,6 +10,11 @@ class ChangelogEntry {
 }
 
 const changelog = [
+  ChangelogEntry('1.10.0', [
+    'ToDos für mehrere Personen: jede Person hakt ihren Teil selbst ab, erledigt ist es erst, wenn alle abgehakt haben',
+    'Auf der Karte steht, wer schon fertig ist (✓ am Namen) und z. B. „1 von 2 abgehakt“',
+    'Lange auf einen Eintrag drücken: er öffnet sich zum Bearbeiten, mit Text, „Bis wann?“, „Für wen?“ und Löschen',
+  ]),
   ChangelogEntry('1.9.0', [
     'Geburtstage in den Hinweisen: 7 Tage vorher erscheint „Wann – Name – Alter“, am Tag danach verschwindet er von selbst',
     'Geburtstage eintragen: Reiter „Hinweise“ → unten „Geburtstage“, einzeln oder als ganze Liste',

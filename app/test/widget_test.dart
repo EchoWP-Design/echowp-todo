@@ -234,10 +234,159 @@ void main() {
     // Zuweisung über „lange drücken“ ändern: für alle
     await t.longPress(find.text('Müll raus'));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('fuer_alle')));
-    await t.tap(find.byKey(const Key('aendern_speichern')));
+    expect(find.text('ToDo bearbeiten'), findsOneWidget);
+    await tapIn(t, 'fuer_alle');
+    await tapIn(t, 'aendern_speichern');
     await t.pumpAndSettle();
     expect(st.items.firstWhere((i) => i.id == 'x1').assignees, isEmpty);
+  });
+
+  testWidgets('ToDo für mehrere: erst erledigt, wenn alle abgehakt haben', (t) async {
+    phone(t);
+    final (st, backend, _) = await makeState(joined: true);
+    final code = st.code!;
+    final anna = Member(uid: 'anna', name: 'Anna', color: personColors[5]);
+    final ben = Member(uid: 'ben', name: 'Ben', color: personColors[6]);
+    await backend.saveMember(code, anna);
+    await backend.saveMember(code, ben);
+    backend.put(
+      code,
+      Item(
+        id: 'z1',
+        list: ListKind.todo,
+        text: 'Keller aufräumen',
+        createdBy: 'anna',
+        createdByName: 'Anna',
+        createdColor: anna.color,
+        createdAt: DateTime.now(),
+        assignees: [st.me!, anna],
+        scope: TodoScope.day,
+        period: dayKey(DateTime.now()),
+      ),
+    );
+    backend.put(
+      code,
+      Item(
+        id: 'z2',
+        list: ListKind.todo,
+        text: 'Auto waschen',
+        createdBy: 'anna',
+        createdByName: 'Anna',
+        createdColor: anna.color,
+        createdAt: DateTime.now(),
+        assignees: [anna, ben],
+        scope: TodoScope.day,
+        period: dayKey(DateTime.now()),
+      ),
+    );
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    Item item(String id) => st.items.firstWhere((i) => i.id == id);
+
+    // Ich hake meinen Teil ab: noch nicht erledigt
+    await t.tap(find.byKey(const Key('haken_z1')));
+    await t.pumpAndSettle();
+    expect(item('z1').done, isFalse);
+    expect(item('z1').checks.map((m) => m.uid), ['ich']);
+    expect(find.text('1 von 2 abgehakt · fertig, wenn alle abgehakt haben'), findsOneWidget);
+    expect(find.byKey(const Key('teil_z1_ich')), findsOneWidget);
+    expect(st.me!.solved, 1);
+
+    // Anna hakt auf ihrem Handy ab: jetzt erledigt
+    await backend.setCheck(code, item('z1'), anna, true, countFor: 'anna');
+    await t.pumpAndSettle();
+    expect(item('z1').done, isTrue);
+    expect(find.byKey(const Key('stand_z1')), findsNothing);
+    expect(find.textContaining('gelöst von Jan und Anna'), findsOneWidget);
+    expect(st.memberById('anna')!.solved, 1);
+
+    // Ich nehme meinen Haken wieder raus: wieder offen, Annas Haken bleibt
+    await t.tap(find.byKey(const Key('haken_z1')));
+    await t.pumpAndSettle();
+    expect(item('z1').done, isFalse);
+    expect(item('z1').checks.map((m) => m.uid), ['anna']);
+    expect(st.me!.solved, 0);
+
+    // Nicht zuständig: Abhaken geht nicht, Hinweis erscheint
+    await t.tap(find.byKey(const Key('haken_z2')));
+    await t.pumpAndSettle();
+    expect(item('z2').done, isFalse);
+    expect(item('z2').checks, isEmpty);
+    expect(find.text('Abhaken können nur Anna und Ben – jede Person ihren Teil.'), findsOneWidget);
+
+    // Wird Ben nicht mehr gebraucht und Anna hat schon abgehakt, ist das ToDo erledigt
+    await backend.setCheck(code, item('z2'), anna, true);
+    await t.pumpAndSettle();
+    await st.assign(item('z2'), [anna]);
+    await t.pumpAndSettle();
+    expect(item('z2').done, isTrue);
+  });
+
+  testWidgets('Langes Drücken öffnet das ToDo zum Bearbeiten: Text, Tag, Löschen', (t) async {
+    phone(t);
+    final (st, backend, _) = await makeState(joined: true);
+    final code = st.code!;
+    await backend.saveMember(code, Member(uid: 'anna', name: 'Anna', color: personColors[5]));
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    await st.add(ListKind.todo, 'Holz holen', scope: TodoScope.day);
+    await t.pumpAndSettle();
+
+    await t.longPress(find.text('Holz holen'));
+    await t.pumpAndSettle();
+    expect(find.text('ToDo bearbeiten'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Holz holen'), findsOneWidget);
+    expect(t.widget<ChoiceChip>(find.byKey(const Key('neu_heute'))).selected, isTrue);
+    await t.enterText(find.byKey(const Key('eingabe')), 'Holz holen (2 Körbe)');
+    await tapIn(t, 'neu_morgen');
+    await t.pump();
+    await tapIn(t, 'fuer_anna');
+    await t.pump();
+    await tapIn(t, 'aendern_speichern');
+    await t.pumpAndSettle();
+    final i = st.items.single;
+    expect(i.text, 'Holz holen (2 Körbe)');
+    expect(i.periodKey, dayKey(tomorrowOf(DateTime.now())));
+    expect(i.assignees.map((m) => m.uid), ['anna']);
+    expect(st.items.length, 1);
+
+    // Zweites Mal: Morgen ist gewählt; Löschen entfernt das ToDo
+    await t.longPress(find.text('Holz holen (2 Körbe)'));
+    await t.pumpAndSettle();
+    expect(t.widget<ChoiceChip>(find.byKey(const Key('neu_morgen'))).selected, isTrue);
+    await tapIn(t, 'loeschen');
+    await t.pumpAndSettle();
+    expect(st.items, isEmpty);
+  });
+
+  testWidgets('Bearbeiten eines überfälligen ToDos lässt den Tag stehen', (t) async {
+    phone(t);
+    final (st, backend, _) = await makeState(joined: true);
+    final old = dayKey(DateTime.now().subtract(const Duration(days: 2)));
+    backend.put(
+      st.code!,
+      Item(
+        id: 'alt',
+        list: ListKind.todo,
+        text: 'Rasen mähen',
+        createdBy: 'ich',
+        createdByName: 'Jan',
+        createdColor: personColors[2],
+        createdAt: DateTime.now().subtract(const Duration(days: 2)),
+        scope: TodoScope.day,
+        period: old,
+      ),
+    );
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    await t.longPress(find.text('Rasen mähen'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('bisher')), findsOneWidget);
+    await t.enterText(find.byKey(const Key('eingabe')), 'Rasen mähen!');
+    await tapIn(t, 'aendern_speichern');
+    await t.pumpAndSettle();
+    expect(st.items.single.text, 'Rasen mähen!');
+    expect(st.items.single.periodKey, old);
   });
 
   testWidgets('Übersicht: Heute und Woche untereinander, Warnzeichen ab Freitag, Erinnerung am Samstag', (t) async {
