@@ -24,6 +24,72 @@ Item it(String id, {ListKind list = ListKind.todo, String by = 'a', DateTime? at
     );
 
 void main() {
+  test('ToDo für mehrere: Haken pro Person, erledigt erst, wenn alle abgehakt haben', () {
+    const a = Member(uid: 'a', name: 'Anna', color: 1), b = Member(uid: 'b', name: 'Ben', color: 2);
+    final i = Item.fromMap('x', {
+      'list': 'todo',
+      'text': 'Keller',
+      'assignees': assigneesToList([a, b]),
+      'checks': checksToMap([a]),
+    });
+    expect(needsAll(i), isTrue);
+    expect(usesChecks(i), isTrue);
+    expect(hasChecked(i, 'a'), isTrue);
+    expect(stillOpen(i).map((m) => m.uid), ['b']);
+    final (c1, d1) = applyCheck(i, b, true);
+    expect(c1.map((m) => m.uid).toSet(), {'a', 'b'});
+    expect(d1, isTrue);
+    final (c2, d2) = applyCheck(i, a, false);
+    expect(c2, isEmpty);
+    expect(d2, isFalse);
+    expect(checksAfterAssign(i, [b]), isEmpty);
+    expect(allChecked([a], checksAfterAssign(i, [a])), isTrue);
+    // Nur eine Person oder für alle: wie bisher
+    expect(
+      needsAll(
+        Item.fromMap('y', {
+          'list': 'todo',
+          'assignees': assigneesToList([a]),
+        }),
+      ),
+      isFalse,
+    );
+    // Altes, schon erledigtes ToDo ohne Einzel-Haken bleibt beim alten Verhalten
+    expect(
+      usesChecks(
+        Item.fromMap('z', {
+          'list': 'todo',
+          'done': true,
+          'assignees': assigneesToList([a, b]),
+        }),
+      ),
+      isFalse,
+    );
+    expect(checksToMap([a]), {
+      'a': {'name': 'Anna', 'color': 1},
+    });
+  });
+
+  test('Bearbeiten: passender Knopf bei „Bis wann?“', () {
+    final now = DateTime(2026, 12, 19, 9); // Samstag, KW 51
+    Item todo(TodoScope s, String p) => Item(
+      id: 'x',
+      list: ListKind.todo,
+      text: 't',
+      createdBy: 'a',
+      createdByName: 'a',
+      createdColor: 1,
+      scope: s,
+      period: p,
+    );
+    expect(whenOf(todo(TodoScope.day, '2026-12-19'), now), (TodoScope.day, 0));
+    expect(whenOf(todo(TodoScope.day, '2026-12-20'), now), (TodoScope.day, 1));
+    expect(whenOf(todo(TodoScope.day, '2026-12-25'), now), (TodoScope.day, 6));
+    expect(whenOf(todo(TodoScope.day, '2026-12-17'), now), isNull);
+    expect(whenOf(todo(TodoScope.week, '2026-W51'), now), (TodoScope.week, 0));
+    expect(whenOf(todo(TodoScope.week, '2026-W50'), now), isNull);
+  });
+
   test('Familiencode: Länge, Alphabet, Eingabe-Bereinigung', () {
     final c = newFamilyCode(Random(1));
     expect(c.length, codeLength);

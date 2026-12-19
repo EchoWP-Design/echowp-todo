@@ -134,6 +134,9 @@ class Item {
   /// Zuständige Personen (nur ToDo); leer = für alle.
   final List<Member> assignees;
 
+  /// Wer bei einem ToDo für mehrere Personen seinen Teil schon abgehakt hat.
+  final List<Member> checks;
+
   const Item({
     required this.id,
     required this.list,
@@ -148,6 +151,7 @@ class Item {
     this.doneColor,
     this.doneAt,
     this.assignees = const [],
+    this.checks = const [],
     this.scope = TodoScope.week,
     this.period,
   });
@@ -179,6 +183,7 @@ class Item {
     doneColor: (m['doneColor'] as num?)?.toInt(),
     doneAt: asDate(m['doneAt']),
     assignees: assigneesFromMap(m),
+    checks: checksFromMap(m['checks']),
     scope: TodoScope.fromId(m['scope'] as String?),
     period: m['period'] as String?,
   );
@@ -305,6 +310,55 @@ List<Member> assigneesFromMap(Map<String, dynamic> m) {
   return const [];
 }
 
+/// Liest die Haken einzelner Personen (`checks: {uid: {name, color}}`).
+List<Member> checksFromMap(Object? v) => [
+  if (v is Map)
+    for (final e in v.entries)
+      if (e.key is String && e.value is Map) Member.fromMap(e.key as String, (e.value as Map).cast<String, dynamic>()),
+];
+
+Map<String, dynamic> checksToMap(List<Member> ms) => {
+  for (final m in ms) m.uid: {'name': m.name, 'color': m.color},
+};
+
+// ---------- ToDos für mehrere Personen ----------
+
+/// Muss jede zugewiesene Person selbst abhaken? Gilt für ToDos an mindestens zwei Personen.
+bool needsAll(Item i) => i.list == ListKind.todo && i.assignees.length >= 2;
+
+/// Abhaken pro Person. Alte, schon ganz erledigte ToDos (ohne einzelne Haken) bleiben beim alten Verhalten.
+bool usesChecks(Item i) => needsAll(i) && !(i.done && i.checks.isEmpty);
+
+bool hasChecked(Item i, String uid) => i.checks.any((m) => m.uid == uid);
+
+/// Zugewiesene, die ihren Teil noch nicht abgehakt haben.
+List<Member> stillOpen(Item i) => i.done
+    ? const []
+    : [
+        for (final a in i.assignees)
+          if (!hasChecked(i, a.uid)) a,
+      ];
+
+/// Haken von [by] setzen oder rausnehmen. Liefert die neuen Haken und ob das ToDo damit
+/// erledigt ist (erst, wenn alle Zugewiesenen abgehakt haben).
+(List<Member>, bool) applyCheck(Item i, Member by, bool on) {
+  final rest = [
+    for (final m in i.checks)
+      if (m.uid != by.uid) m,
+  ];
+  final checks = on ? [...rest, by] : rest;
+  return (checks, allChecked(i.assignees, checks));
+}
+
+bool allChecked(List<Member> assignees, List<Member> checks) =>
+    assignees.isNotEmpty && assignees.every((a) => checks.any((c) => c.uid == a.uid));
+
+/// Haken, die nach einer neuen Zuweisung übrig bleiben (nur von Personen, die noch zuständig sind).
+List<Member> checksAfterAssign(Item i, List<Member> to) => [
+  for (final c in i.checks)
+    if (to.any((a) => a.uid == c.uid)) c,
+];
+
 /// „Anna“, „Anna und Ben“, „Anna, Ben und Lena“.
 String joinNames(List<String> names) {
   if (names.isEmpty) return '';
@@ -390,6 +444,16 @@ DateTime dayIn(DateTime now, int offset) => DateTime(now.year, now.month, now.da
 /// Wie viele Tage im Voraus ein Tages-ToDo angelegt werden kann (heute bis in 6 Tagen).
 const maxDayOffset = 6;
 
+/// Für das Bearbeiten: welcher Knopf bei „Bis wann?“ passt zum ToDo? (Tag 0–6 bzw. Woche);
+/// `null`, wenn der Zeitraum schon vorbei ist (dann bleibt er, solange nichts anderes gewählt wird).
+(TodoScope, int)? whenOf(Item i, DateTime now) {
+  if (i.scope == TodoScope.week) return i.periodKey == weekKey(now) ? (TodoScope.week, 0) : null;
+  for (var n = 0; n <= maxDayOffset; n++) {
+    if (i.periodKey == dayKey(dayIn(now, n))) return (TodoScope.day, n);
+  }
+  return null;
+}
+
 /// Tages-ToDos für einen späteren Tag (morgen oder ein gewählter Wochentag), nach Tag sortiert.
 List<Item> upcomingTodos(Iterable<Item> items, DateTime now) {
   final today = dayKey(now);
@@ -434,7 +498,8 @@ List<Item> weekReminders(Iterable<Item> items, String myUid, DateTime now) {
             i.scope == TodoScope.week &&
             !i.done &&
             i.periodKey.compareTo(wk) <= 0 &&
-            isForMe(i, myUid),
+            isForMe(i, myUid) &&
+            !hasChecked(i, myUid),
       )
       .toList();
 }

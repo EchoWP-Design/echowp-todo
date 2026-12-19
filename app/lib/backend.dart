@@ -25,11 +25,20 @@ abstract class Backend {
   Future<List<Item>> itemsOnce(String code);
   Future<void> addItem(String code, Item draft);
   Future<void> editItem(String code, String id, String text);
-  Future<void> assign(String code, String id, List<Member> to);
+
+  /// Zuweisung ändern; [checks]: Haken, die danach noch gelten.
+  Future<void> assign(String code, String id, List<Member> to, {List<Member> checks = const []});
 
   /// Hakt ab oder nimmt den Haken raus. [countFor]: Person, deren Medaillen-Zähler sich
   /// dabei um +1 (abhaken) bzw. −1 (Haken raus) ändert; `null` = kein Zähler.
   Future<void> setDone(String code, String id, bool done, Member by, {String? countFor});
+
+  /// ToDo für mehrere Personen: eigenen Haken setzen oder rausnehmen. Erledigt ist es erst,
+  /// wenn alle Zugewiesenen abgehakt haben. [countFor] bekommt den Medaillen-Punkt (+1 / −1).
+  Future<void> setCheck(String code, Item item, Member by, bool on, {String? countFor});
+
+  /// Zeitraum eines ToDos ändern (Tag oder Woche).
+  Future<void> reschedule(String code, String id, TodoScope scope, String period);
 
   /// Wer die Familie gegründet hat (darf Medaillen löschen).
   Future<String?> familyCreator(String code);
@@ -137,12 +146,64 @@ class FirebaseBackend implements Backend {
       _fam(code).collection('items').doc(id).update({'text': text});
 
   @override
-  Future<void> assign(String code, String id, List<Member> to) => _fam(code).collection('items').doc(id).update({
-    'assignees': assigneesToList(to),
-    'assignedTo': FieldValue.delete(),
-    'assignedName': FieldValue.delete(),
-    'assignedColor': FieldValue.delete(),
-  });
+  Future<void> assign(String code, String id, List<Member> to, {List<Member> checks = const []}) =>
+      _fam(code).collection('items').doc(id).update({
+        'assignees': assigneesToList(to),
+        'checks': checksToMap(checks),
+        'assignedTo': FieldValue.delete(),
+        'assignedName': FieldValue.delete(),
+        'assignedColor': FieldValue.delete(),
+      });
+
+  @override
+  Future<void> reschedule(String code, String id, TodoScope scope, String period) =>
+      _fam(code).collection('items').doc(id).update({'scope': scope.id, 'period': period});
+
+  @override
+  Future<void> setCheck(String code, Item item, Member by, bool on, {String? countFor}) async {
+    final ref = _fam(code).collection('items').doc(item.id);
+    Map<String, dynamic> change(Item i) {
+      final (checks, done) = applyCheck(i, by, on);
+      return {
+        'checks': checksToMap(checks),
+        if (done != i.done)
+          ...(done
+              ? {
+                  'done': true,
+                  'doneBy': by.uid,
+                  'doneByName': by.name,
+                  'doneColor': by.color,
+                  'doneAt': FieldValue.serverTimestamp(),
+                }
+              : {'done': false, 'doneBy': null, 'doneByName': null, 'doneColor': null, 'doneAt': null}),
+      };
+    }
+
+    try {
+      // Als Transaktion: haken zwei Personen gleichzeitig ab, geht kein Haken verloren.
+      await FirebaseFirestore.instance
+          .runTransaction((tx) async {
+            final data = (await tx.get(ref)).data();
+            if (data != null) tx.update(ref, change(Item.fromMap(item.id, data)));
+          })
+          .timeout(const Duration(seconds: 8));
+    } catch (e) {
+      // Ohne Netz geht keine Transaktion: dann mit dem Stand auf dem Handy (wird später übertragen).
+      debugPrint('Abhaken ohne Transaktion: $e');
+      unawaited(ref.update(change(item)).catchError((Object e) => debugPrint('Abhaken: $e')));
+    }
+    await _countSolved(code, countFor, on);
+  }
+
+  Future<void> _countSolved(String code, String? countFor, bool up) async {
+    if (countFor == null) return;
+    // Getrennt vom Haken: Fehlt die neue Firebase-Regel noch, funktioniert das Abhaken trotzdem.
+    try {
+      await _fam(code).collection('members').doc(countFor).update({'solved': FieldValue.increment(up ? 1 : -1)});
+    } catch (e) {
+      debugPrint('Medaillen-Zähler: $e');
+    }
+  }
 
   @override
   Future<void> setDone(String code, String id, bool done, Member by, {String? countFor}) async {
@@ -158,15 +219,16 @@ class FirebaseBackend implements Backend {
                   'doneColor': by.color,
                   'doneAt': FieldValue.serverTimestamp(),
                 }
-              : {'done': false, 'doneBy': null, 'doneByName': null, 'doneColor': null, 'doneAt': null},
+              : {
+                  'done': false,
+                  'doneBy': null,
+                  'doneByName': null,
+                  'doneColor': null,
+                  'doneAt': null,
+                  'checks': <String, dynamic>{},
+                },
         );
-    if (countFor == null) return;
-    // Getrennt vom Haken: Fehlt die neue Firebase-Regel noch, funktioniert das Abhaken trotzdem.
-    try {
-      await _fam(code).collection('members').doc(countFor).update({'solved': FieldValue.increment(done ? 1 : -1)});
-    } catch (e) {
-      debugPrint('Medaillen-Zähler: $e');
-    }
+    await _countSolved(code, countFor, done);
   }
 
   @override
@@ -305,7 +367,16 @@ class MemoryBackend implements Backend {
     ),
   );
 
-  Item _copy(Item o, {String? text, bool? done, Member? by, List<Member>? to}) => Item(
+  Item _copy(
+    Item o, {
+    String? text,
+    bool? done,
+    Member? by,
+    List<Member>? to,
+    List<Member>? checks,
+    TodoScope? scope,
+    String? period,
+  }) => Item(
     id: o.id,
     list: o.list,
     text: text ?? o.text,
@@ -319,14 +390,31 @@ class MemoryBackend implements Backend {
     doneColor: done == null ? o.doneColor : (done ? by?.color : null),
     doneAt: done == null ? o.doneAt : (done ? DateTime.now() : null),
     assignees: to ?? o.assignees,
-    scope: o.scope,
-    period: o.period,
+    checks: checks ?? (done == false ? const [] : o.checks),
+    scope: scope ?? o.scope,
+    period: period ?? o.period,
   );
 
   @override
-  Future<void> assign(String code, String id, List<Member> to) async {
+  Future<void> assign(String code, String id, List<Member> to, {List<Member> checks = const []}) async {
     final o = _items[code]?[id];
-    if (o != null) put(code, _copy(o, to: to));
+    if (o != null) put(code, _copy(o, to: to, checks: checks));
+  }
+
+  @override
+  Future<void> reschedule(String code, String id, TodoScope scope, String period) async {
+    final o = _items[code]?[id];
+    if (o != null) put(code, _copy(o, scope: scope, period: period));
+  }
+
+  @override
+  Future<void> setCheck(String code, Item item, Member by, bool on, {String? countFor}) async {
+    final o = _items[code]?[item.id];
+    if (o == null) return;
+    final (checks, done) = applyCheck(o, by, on);
+    final n = done == o.done ? _copy(o, checks: checks) : _copy(o, done: done, by: by, checks: checks);
+    put(code, n);
+    if (countFor != null) _count(code, countFor, on ? 1 : -1);
   }
 
   @override

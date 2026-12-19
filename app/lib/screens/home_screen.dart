@@ -321,10 +321,31 @@ Future<void> showAddSheet(BuildContext context, ListKind list) {
       myUid: st.uid,
       week: weekNumber(st.clock()),
       today: st.clock(),
-      onAdd: (t, who, scope, offset) => st.add(list, t, assignees: who, scope: scope, dayOffset: offset),
+      onAdd: (t, who, scope, offset) =>
+          st.add(list, t, assignees: who, scope: scope ?? TodoScope.day, dayOffset: offset),
       onScan: list == ListKind.shop
           ? (ctx) => scanAndAdd(ctx, st, scanner: st.barcodeScanner ?? openBarcodeScanner)
           : null,
+    ),
+  );
+}
+
+/// Langes Drücken: dasselbe Fenster wie beim Anlegen, mit allen Angaben des Eintrags.
+Future<void> showEditSheet(BuildContext context, Item item) {
+  final st = context.read<AppState>();
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: echoSurface,
+    builder: (ctx) => AddSheet(
+      list: item.list,
+      editing: item,
+      members: st.members,
+      myUid: st.uid,
+      week: weekNumber(st.clock()),
+      today: st.clock(),
+      onAdd: (t, who, scope, offset) => st.save(item, t, who, scope: scope, dayOffset: offset),
+      onDelete: canDelete(item, st.uid) ? () => st.delete(item) : null,
     ),
   );
 }
@@ -336,7 +357,14 @@ class AddSheet extends StatefulWidget {
   final int week;
 
   /// [dayOffset]: 0 = heute, 1 = morgen, 2–6 = gewählter Wochentag.
-  final Future<void> Function(String text, List<Member> assignees, TodoScope scope, int dayOffset) onAdd;
+  /// [scope] ist nur beim Bearbeiten `null`: dann bleibt der bisherige Zeitraum.
+  final Future<void> Function(String text, List<Member> assignees, TodoScope? scope, int dayOffset) onAdd;
+
+  /// Eintrag, der bearbeitet wird (`null` = neuer Eintrag).
+  final Item? editing;
+
+  /// Beim Bearbeiten: Eintrag löschen (`null` = nicht erlaubt).
+  final Future<void> Function()? onDelete;
 
   /// Heutiges Datum (für die Wochentags-Auswahl).
   final DateTime? today;
@@ -352,6 +380,8 @@ class AddSheet extends StatefulWidget {
     this.myUid,
     this.week = 0,
     this.today,
+    this.editing,
+    this.onDelete,
   });
 
   @override
@@ -359,11 +389,26 @@ class AddSheet extends StatefulWidget {
 }
 
 class _AddSheetState extends State<AddSheet> {
-  final ctl = TextEditingController();
-  Set<String> who = {};
-  TodoScope scope = TodoScope.day;
+  late final TextEditingController ctl = TextEditingController(text: widget.editing?.text);
+  late Set<String> who = {...?widget.editing?.assignees.map((m) => m.uid)};
+
+  /// `null`: beim Bearbeiten eines schon vergangenen Zeitraums ist kein Knopf gewählt (bleibt so).
+  TodoScope? scope = TodoScope.day;
   int offset = 0;
   String? hint;
+
+  bool get editing => widget.editing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.editing;
+    if (e != null && e.list == ListKind.todo) {
+      final w = whenOf(e, widget.today ?? DateTime.now());
+      scope = w?.$1;
+      offset = w?.$2 ?? 0;
+    }
+  }
 
   @override
   void dispose() {
@@ -383,9 +428,25 @@ class _AddSheetState extends State<AddSheet> {
       setState(() => hint = 'Bitte vorne eintragen, was gelernt werden soll.');
       return;
     }
+    final people = [
+      ...widget.members.where((m) => who.contains(m.uid)),
+      // Zugewiesene, die nicht mehr in der Familie sind, bleiben erhalten
+      for (final a in widget.editing?.assignees ?? const <Member>[])
+        if (who.contains(a.uid) && !widget.members.any((m) => m.uid == a.uid)) a,
+    ];
+    if (editing) {
+      Navigator.pop(context);
+      await widget.onAdd(t, people, scope, offset);
+      return;
+    }
     ctl.clear();
-    await widget.onAdd(t, widget.members.where((m) => who.contains(m.uid)).toList(), scope, offset);
+    await widget.onAdd(t, people, scope, offset);
     if (close && mounted) Navigator.pop(context);
+  }
+
+  Future<void> _delete() async {
+    Navigator.pop(context);
+    await widget.onDelete?.call();
   }
 
   @override
@@ -403,10 +464,13 @@ class _AddSheetState extends State<AddSheet> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(switch (widget.list) {
-                    ListKind.todo => 'Neues ToDo',
-                    ListKind.shop => 'Auf die Einkaufsliste',
-                    ListKind.note => 'Neuer Hinweis',
+                  Text(switch ((widget.list, editing)) {
+                    (ListKind.todo, false) => 'Neues ToDo',
+                    (ListKind.shop, false) => 'Auf die Einkaufsliste',
+                    (ListKind.note, false) => 'Neuer Hinweis',
+                    (ListKind.todo, true) => 'ToDo bearbeiten',
+                    (ListKind.shop, true) => 'Einkauf ändern',
+                    (ListKind.note, true) => 'Hinweis ändern',
                   }, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
                   const SizedBox(height: 12),
                   TextField(
@@ -422,10 +486,12 @@ class _AddSheetState extends State<AddSheet> {
                         ListKind.note => 'Was sollen alle wissen? (z. B. Heute kein Internet)',
                       },
                     ),
-                    textInputAction: widget.list == ListKind.shop ? TextInputAction.next : TextInputAction.done,
+                    textInputAction: widget.list == ListKind.shop && !editing
+                        ? TextInputAction.next
+                        : TextInputAction.done,
                     onSubmitted: (_) => _submit(close: widget.list != ListKind.shop),
                   ),
-                  if (widget.onScan != null) ...[
+                  if (widget.onScan != null && !editing) ...[
                     OutlinedButton.icon(
                       key: const Key('scannen'),
                       icon: const Icon(Icons.qr_code_scanner),
@@ -509,6 +575,14 @@ class _AddSheetState extends State<AddSheet> {
                         ),
                       ],
                     ),
+                    if (scope == null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Bisher: ${widget.editing!.scope == TodoScope.week ? 'KW ${weekNumber(weekStart(widget.editing!.periodKey))}' : shortDay(widget.editing!.periodKey)} – bleibt so, wenn du nichts anderes wählst.',
+                        key: const Key('bisher'),
+                        style: const TextStyle(color: echoMuted, fontSize: 12),
+                      ),
+                    ],
                     const SizedBox(height: 6),
                     const Text('oder an einem Tag:', style: TextStyle(color: echoMuted, fontSize: 12)),
                     const SizedBox(height: 4),
@@ -545,13 +619,23 @@ class _AddSheetState extends State<AddSheet> {
           const SizedBox(height: 8),
           Row(
             children: [
-              if (widget.list == ListKind.shop)
+              if (editing && widget.onDelete != null)
+                TextButton.icon(
+                  key: const Key('loeschen'),
+                  onPressed: _delete,
+                  icon: const Icon(Icons.delete_outline, color: Color(0xFFFF5A5F)),
+                  label: const Text('Löschen', style: TextStyle(color: Color(0xFFFF5A5F))),
+                ),
+              if (widget.list == ListKind.shop && !editing)
                 const Expanded(
                   child: Text('Enter = nächster Artikel', style: TextStyle(color: echoMuted, fontSize: 12)),
                 )
               else
                 const Spacer(),
-              FilledButton(key: const Key('hinzufuegen'), onPressed: _submit, child: const Text('Hinzufügen')),
+              if (editing)
+                FilledButton(key: const Key('aendern_speichern'), onPressed: _submit, child: const Text('Speichern'))
+              else
+                FilledButton(key: const Key('hinzufuegen'), onPressed: _submit, child: const Text('Hinzufügen')),
             ],
           ),
         ],
@@ -916,22 +1000,7 @@ class NoteTile extends StatelessWidget {
     );
   }
 
-  Future<void> _edit(BuildContext context, AppState st) async {
-    final ctl = TextEditingController(text: item.text);
-    final text = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: echoSurface,
-        title: const Text('Hinweis ändern'),
-        content: TextField(controller: ctl, autofocus: true, maxLength: 120),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctl.text), child: const Text('Speichern')),
-        ],
-      ),
-    );
-    if (text != null && text.trim().isNotEmpty && text.trim() != item.text) await st.edit(item, text);
-  }
+  Future<void> _edit(BuildContext context, AppState st) => showEditSheet(context, item);
 }
 
 /// Einkaufsliste.
@@ -1012,6 +1081,9 @@ class ItemTile extends StatelessWidget {
     final solverColor = i.doneBy == null ? i.doneColor : st.colorOf(i.doneBy!, i.doneColor ?? 0xFF9A9A9A);
     final isNew = st.isNew(i);
     final people = [for (final a in i.assignees) st.memberById(a.uid) ?? a];
+    final perPerson = usesChecks(i);
+    final myCheck = perPerson && st.uid != null && hasChecked(i, st.uid!);
+    final checkers = [for (final c in i.checks) st.memberById(c.uid) ?? c];
     final due = dueState(i, st.clock());
     String? dueText;
     if (due == DueState.warn) {
@@ -1052,8 +1124,10 @@ class ItemTile extends StatelessWidget {
                       children: [
                         Checkbox(
                           key: Key('haken_${i.id}'),
-                          value: i.done,
-                          activeColor: solverColor == null ? echoYellow : Color(solverColor),
+                          value: i.done || myCheck,
+                          activeColor: (!i.done && myCheck)
+                              ? Color(st.colorOf(st.uid!, echoYellow.toARGB32()))
+                              : (solverColor == null ? echoYellow : Color(solverColor)),
                           checkColor: echoBlack,
                           side: BorderSide(color: color, width: 2),
                           onChanged: (_) => _toggle(context, st, i),
@@ -1121,14 +1195,17 @@ class ItemTile extends StatelessWidget {
                                     const Text('für', style: TextStyle(color: echoMuted, fontSize: 13)),
                                     for (final m in people)
                                       Container(
+                                        key: perPerson && hasChecked(i, m.uid) ? Key('teil_${i.id}_${m.uid}') : null,
                                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
                                         decoration: BoxDecoration(
-                                          color: Color(m.color).withValues(alpha: 0.18),
+                                          color: Color(
+                                            m.color,
+                                          ).withValues(alpha: perPerson && hasChecked(i, m.uid) ? 0.45 : 0.18),
                                           border: Border.all(color: Color(m.color)),
                                           borderRadius: BorderRadius.circular(8),
                                         ),
                                         child: Text(
-                                          m.uid == st.uid ? 'dich' : m.name,
+                                          '${perPerson && hasChecked(i, m.uid) ? '✓ ' : ''}${m.uid == st.uid ? 'dich' : m.name}',
                                           style: TextStyle(
                                             color: Color(m.color),
                                             fontSize: 12,
@@ -1137,6 +1214,14 @@ class ItemTile extends StatelessWidget {
                                         ),
                                       ),
                                   ],
+                                ),
+                              ],
+                              if (perPerson && !i.done) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  '${i.checks.length} von ${i.assignees.length} abgehakt · fertig, wenn alle abgehakt haben',
+                                  key: Key('stand_${i.id}'),
+                                  style: const TextStyle(color: echoYellow, fontSize: 12, fontWeight: FontWeight.w700),
                                 ),
                               ],
                               const SizedBox(height: 3),
@@ -1154,7 +1239,24 @@ class ItemTile extends StatelessWidget {
                                 ),
                                 style: const TextStyle(color: echoMuted, fontSize: 12),
                               ),
-                              if (i.done && solver != null)
+                              if (i.done && perPerson && checkers.isNotEmpty)
+                                Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      const TextSpan(text: 'gelöst von '),
+                                      for (final (n, m) in checkers.indexed) ...[
+                                        if (n > 0) TextSpan(text: n == checkers.length - 1 ? ' und ' : ', '),
+                                        TextSpan(
+                                          text: m.name,
+                                          style: TextStyle(color: Color(m.color), fontWeight: FontWeight.w700),
+                                        ),
+                                      ],
+                                      TextSpan(text: ' · ${shortTime(i.doneAt)}'),
+                                    ],
+                                  ),
+                                  style: const TextStyle(color: echoMuted, fontSize: 12),
+                                )
+                              else if (i.done && solver != null)
                                 Text.rich(
                                   TextSpan(
                                     children: [
@@ -1199,101 +1301,18 @@ class ItemTile extends StatelessWidget {
         ];
 
   Future<void> _toggle(BuildContext context, AppState st, Item i) async {
+    if (usesChecks(i) && (st.uid == null || !isAssignedTo(i, st.uid!))) {
+      final names = joinNames([for (final a in i.assignees) st.memberById(a.uid)?.name ?? a.name]);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Abhaken können nur $names – jede Person ihren Teil.')));
+      return;
+    }
     final medal = await st.toggle(i);
     if (medal != null && context.mounted) showMedalSnack(context, medal);
   }
 
-  Future<void> _editDialog(BuildContext context, AppState st, Item i) async {
-    final r = await showDialog<_EditResult>(
-      context: context,
-      builder: (ctx) => _EditDialog(item: i, st: st),
-    );
-    if (r == null) return;
-    if (r.delete) {
-      await st.delete(i);
-      return;
-    }
-    if (r.text.trim().isNotEmpty && r.text.trim() != i.text) await st.edit(i, r.text);
-    final before = i.assignees.map((m) => m.uid).toSet();
-    final after = r.assignees.map((m) => m.uid).toSet();
-    if (i.list == ListKind.todo && (before.length != after.length || !before.containsAll(after))) {
-      await st.assign(i, r.assignees);
-    }
-  }
-}
-
-class _EditResult {
-  final String text;
-  final List<Member> assignees;
-  final bool delete;
-  const _EditResult(this.text, this.assignees, {this.delete = false});
-}
-
-class _EditDialog extends StatefulWidget {
-  final Item item;
-  final AppState st;
-  const _EditDialog({required this.item, required this.st});
-
-  @override
-  State<_EditDialog> createState() => _EditDialogState();
-}
-
-class _EditDialogState extends State<_EditDialog> {
-  late final TextEditingController ctl = TextEditingController(text: widget.item.text);
-  late Set<String> who = widget.item.assignees.map((m) => m.uid).toSet();
-
-  @override
-  void dispose() {
-    ctl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final todo = widget.item.list == ListKind.todo;
-    return AlertDialog(
-      backgroundColor: echoSurface,
-      title: const Text('Eintrag ändern'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(key: const Key('aendern_text'), controller: ctl, autofocus: true, maxLength: 120),
-          if (todo && widget.st.members.length > 1) ...[
-            const Text('Für wen? (mehrere möglich)', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            AssigneeChips(
-              members: widget.st.members,
-              myUid: widget.st.uid,
-              selected: who,
-              onChanged: (v) => setState(() => who = v),
-            ),
-          ],
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, const _EditResult('', [], delete: true)),
-          child: const Text('Löschen', style: TextStyle(color: Color(0xFFFF5A5F))),
-        ),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
-        FilledButton(
-          key: const Key('aendern_speichern'),
-          onPressed: () => Navigator.pop(
-            context,
-            _EditResult(ctl.text, [
-              for (final m in widget.st.members)
-                if (who.contains(m.uid)) m,
-              // Zugewiesene, die nicht mehr in der Familie sind, bleiben erhalten
-              for (final a in widget.item.assignees)
-                if (who.contains(a.uid) && widget.st.memberById(a.uid) == null) a,
-            ]),
-          ),
-          child: const Text('Speichern'),
-        ),
-      ],
-    );
-  }
+  Future<void> _editDialog(BuildContext context, AppState st, Item i) => showEditSheet(context, i);
 }
 
 /// Auswahl „Alle“ oder eine bzw. mehrere Personen der Familie.

@@ -316,10 +316,35 @@ class AppState extends ChangeNotifier {
     return (onlyMine && uid != null) ? all.where((i) => isForMe(i, uid!)).toList() : all;
   }
 
+  /// Zuweisung ändern. Haken von Personen, die nicht mehr zuständig sind, fallen weg; haben danach
+  /// alle Zuständigen abgehakt, ist das ToDo erledigt.
   Future<void> assign(Item i, List<Member> to) async {
     final c = code;
     if (c == null) return;
-    await backend.assign(c, i.id, to);
+    final checks = checksAfterAssign(i, to);
+    await backend.assign(c, i.id, to, checks: checks);
+    if (!i.done && checks.isNotEmpty && allChecked(to, checks)) {
+      // Punkte haben die Personen schon beim eigenen Haken bekommen.
+      await backend.setDone(c, i.id, true, checks.last);
+    }
+  }
+
+  /// Eintrag bearbeiten (langes Drücken): Text, Zuweisung und Zeitraum.
+  /// [scope] `null` = Zeitraum bleibt, sonst Tag in [dayOffset] Tagen bzw. diese Woche.
+  Future<void> save(Item i, String text, List<Member> assignees, {TodoScope? scope, int dayOffset = 0}) async {
+    final c = code;
+    if (c == null || !canDelete(i, uid)) return;
+    final t = text.trim();
+    if (t.isNotEmpty && t != i.text) await backend.editItem(c, i.id, t);
+    if (i.list != ListKind.todo) return;
+    final before = i.assignees.map((m) => m.uid).toSet();
+    final after = assignees.map((m) => m.uid).toSet();
+    if (before.length != after.length || !before.containsAll(after)) await assign(i, assignees);
+    if (scope != null) {
+      final now = clock();
+      final period = scope == TodoScope.day ? dayKey(dayIn(now, dayOffset.clamp(0, maxDayOffset))) : weekKey(now);
+      if (scope != i.scope || period != i.periodKey) await backend.reschedule(c, i.id, scope, period);
+    }
   }
 
   Future<void> add(
@@ -356,6 +381,15 @@ class AppState extends ChangeNotifier {
   Future<Medal?> toggle(Item i) async {
     final m = me, c = code;
     if (m == null || c == null) return null;
+    if (usesChecks(i)) {
+      // ToDo für mehrere: jede zugewiesene Person hakt ihren Teil selbst ab.
+      if (!isAssignedTo(i, m.uid)) return null;
+      final on = !hasChecked(i, m.uid);
+      final countFor = memberById(m.uid) != null ? m.uid : null;
+      final before = memberById(m.uid)?.solved ?? 0;
+      await backend.setCheck(c, i, m, on, countFor: countFor);
+      return (on && countFor != null) ? medalReached(before, before + 1) : null;
+    }
     final done = !i.done;
     String? countFor;
     if (countsForMedals(i)) {
