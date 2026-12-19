@@ -59,6 +59,10 @@ class AppState extends ChangeNotifier {
   StreamSubscription<List<Item>>? _itemSub;
   StreamSubscription<List<Birthday>>? _birthdaySub;
 
+  /// Weckt die App, wenn das nächste erledigte ToDo verschwinden soll.
+  Timer? _sweepTimer;
+  final Set<String> _sweeping = {};
+
   bool get joined => code != null && me != null;
 
   Member? get me {
@@ -163,8 +167,30 @@ class AppState extends ChangeNotifier {
     }
     if (_foreground) _markSeen(current, keepPrev: true);
     _checkReminders();
+    _sweepDone();
     device.updateWidgets(list);
     notifyListeners();
+  }
+
+  /// Erledigte ToDos (alle Haken dran) nach [autoDeleteAfter] löschen. Das darf jedes Handy
+  /// (Firestore-Regel: erledigte ToDos darf jedes Mitglied löschen); doppelt löschen schadet nicht.
+  void _sweepDone() {
+    _sweepTimer?.cancel();
+    final c = code;
+    if (c == null) return;
+    final now = clock();
+    for (final i in autoDeletable(items, now)) {
+      if (!_sweeping.add(i.id)) continue;
+      backend
+          .deleteItem(c, i.id)
+          .catchError((Object e) => debugPrint('Aufräumen: $e'))
+          .whenComplete(() => _sweeping.remove(i.id));
+    }
+    final next = nextAutoDelete(items.where((i) => !_sweeping.contains(i.id)));
+    if (next != null) {
+      final wait = next.difference(now);
+      _sweepTimer = Timer(wait.isNegative ? const Duration(seconds: 1) : wait + const Duration(seconds: 1), _sweepDone);
+    }
   }
 
   void _checkReminders() {
@@ -270,6 +296,7 @@ class AppState extends ChangeNotifier {
     _memberSub = null;
     _itemSub = null;
     _birthdaySub = null;
+    _sweepTimer?.cancel();
     try {
       await backend.unsubscribePush(c);
       if (u != null) await backend.removeMember(c, u);
@@ -333,7 +360,7 @@ class AppState extends ChangeNotifier {
   /// [scope] `null` = Zeitraum bleibt, sonst Tag in [dayOffset] Tagen bzw. diese Woche.
   Future<void> save(Item i, String text, List<Member> assignees, {TodoScope? scope, int dayOffset = 0}) async {
     final c = code;
-    if (c == null || !canDelete(i, uid)) return;
+    if (c == null || !canEdit(i, uid)) return;
     final t = text.trim();
     if (t.isNotEmpty && t != i.text) await backend.editItem(c, i.id, t);
     if (i.list != ListKind.todo) return;
@@ -464,7 +491,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> edit(Item i, String text) async {
     final c = code;
-    if (c == null || text.trim().isEmpty || !canDelete(i, uid)) return;
+    if (c == null || text.trim().isEmpty || !canEdit(i, uid)) return;
     await backend.editItem(c, i.id, text.trim());
   }
 
@@ -510,6 +537,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sweepTimer?.cancel();
     focus.dispose();
     _memberSub?.cancel();
     _itemSub?.cancel();

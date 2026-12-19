@@ -481,8 +481,43 @@ String dayTitle(String key, DateTime now) {
 /// Hinweise (bleiben, bis die Person, die sie geschrieben hat, sie löscht), neueste zuerst.
 List<Item> notes(Iterable<Item> items) => sortedItems(items, ListKind.note);
 
-/// Nur wer einen Hinweis geschrieben hat, darf ihn ändern oder löschen.
-bool canDelete(Item i, String? myUid) => i.list != ListKind.note || i.createdBy == myUid;
+/// Ändern: Hinweise nur, wer sie geschrieben hat; ToDos und Einkauf alle.
+bool canEdit(Item i, String? myUid) => i.list != ListKind.note || i.createdBy == myUid;
+
+/// Löschen: ToDos und Hinweise nur, wer sie erstellt hat (schützt vor versehentlichem Löschen);
+/// Einkauf alle. Erledigte ToDos räumt die App nach [autoDeleteAfter] selbst weg.
+bool canDelete(Item i, String? myUid) => i.list == ListKind.shop || i.createdBy == myUid;
+
+/// So lange bleibt ein erledigtes ToDo noch stehen (Zeit für „Rückgängig“), dann wird es gelöscht.
+const autoDeleteAfter = Duration(seconds: 30);
+
+/// Erledigte ToDos (alle Haken dran), deren Zeit abgelaufen ist.
+List<Item> autoDeletable(Iterable<Item> items, DateTime now) => [
+  for (final i in items)
+    if (i.list == ListKind.todo && i.done && i.doneAt != null && now.difference(i.doneAt!) >= autoDeleteAfter) i,
+];
+
+/// Nächster Zeitpunkt, an dem ein erledigtes ToDo verschwinden soll (`null` = keins wartet).
+DateTime? nextAutoDelete(Iterable<Item> items) {
+  DateTime? next;
+  for (final i in items) {
+    if (i.list != ListKind.todo || !i.done || i.doneAt == null) continue;
+    final at = i.doneAt!.add(autoDeleteAfter);
+    if (next == null || at.isBefore(next)) next = at;
+  }
+  return next;
+}
+
+/// Macht dieser Haken das ToDo fertig (dann verschwindet es bald)?
+bool wouldComplete(Item i, String myUid) {
+  if (i.list != ListKind.todo || i.done) return false;
+  if (!usesChecks(i)) return true;
+  final by = i.assignees.firstWhere(
+    (a) => a.uid == myUid,
+    orElse: () => Member(uid: myUid, name: '', color: 0),
+  );
+  return applyCheck(i, by, true).$2;
+}
 
 /// Samstags-Erinnerung: ab Samstag 10 Uhr für offene Wochen-ToDos der laufenden Woche,
 /// die mir zugewiesen sind oder für alle gelten.

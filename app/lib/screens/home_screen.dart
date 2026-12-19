@@ -918,7 +918,7 @@ class NoteTile extends StatelessWidget {
     final st = context.read<AppState>();
     final i = item;
     final color = Color(st.colorOf(i.createdBy, i.createdColor));
-    final mine = canDelete(i, st.uid);
+    final mine = canEdit(i, st.uid);
     final creator = st.memberById(i.createdBy)?.name ?? i.createdByName;
     final card = Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -1097,7 +1097,8 @@ class ItemTile extends StatelessWidget {
 
     return Dismissible(
       key: ValueKey('wisch_${i.id}'),
-      direction: DismissDirection.endToStart,
+      // Wischen zum Löschen nur für die Person, die das ToDo erstellt hat
+      direction: canDelete(i, st.uid) ? DismissDirection.endToStart : DismissDirection.none,
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 24),
@@ -1308,8 +1309,29 @@ class ItemTile extends StatelessWidget {
         ..showSnackBar(SnackBar(content: Text('Abhaken können nur $names – jede Person ihren Teil.')));
       return;
     }
+    final finishing = st.uid != null && wouldComplete(i, st.uid!);
     final medal = await st.toggle(i);
-    if (medal != null && context.mounted) showMedalSnack(context, medal);
+    if (!context.mounted) return;
+    if (medal != null) {
+      showMedalSnack(context, medal);
+    } else if (finishing) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Erledigt! „${i.text}“ verschwindet in ${autoDeleteAfter.inSeconds} Sekunden.'),
+            duration: const Duration(seconds: 8),
+            action: SnackBarAction(
+              label: 'Rückgängig',
+              onPressed: () {
+                for (final now in st.items) {
+                  if (now.id == i.id && now.done) st.toggle(now);
+                }
+              },
+            ),
+          ),
+        );
+    }
   }
 
   Future<void> _editDialog(BuildContext context, AppState st, Item i) => showEditSheet(context, i);
