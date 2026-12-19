@@ -24,6 +24,45 @@ Item it(String id, {ListKind list = ListKind.todo, String by = 'a', DateTime? at
     );
 
 void main() {
+  test('Erledigte ToDos: nach 30 Sekunden automatisch löschen', () {
+    final t0 = DateTime(2026, 12, 19, 12);
+    Item done(String id, {ListKind l = ListKind.todo, DateTime? at}) => Item(
+      id: id,
+      list: l,
+      text: id,
+      createdBy: 'a',
+      createdByName: 'a',
+      createdColor: 1,
+      done: true,
+      doneAt: at ?? t0,
+    );
+    final items = [done('alt'), done('neu', at: t0.add(const Duration(seconds: 20))), done('kauf', l: ListKind.shop)];
+    expect(autoDeletable(items, t0.add(const Duration(seconds: 29))), isEmpty);
+    expect(autoDeletable(items, t0.add(const Duration(seconds: 30))).map((i) => i.id), ['alt']);
+    expect(nextAutoDelete(items), t0.add(autoDeleteAfter));
+    const a = Member(uid: 'a', name: 'A', color: 1), b = Member(uid: 'b', name: 'B', color: 2);
+    final two = Item(
+      id: 'x',
+      list: ListKind.todo,
+      text: 'x',
+      createdBy: 'a',
+      createdByName: 'a',
+      createdColor: 1,
+      assignees: [a, b],
+    );
+    expect(wouldComplete(two, 'a'), isFalse);
+    expect(
+      wouldComplete(
+        Item.fromMap('y', {
+          ...two.toNewMap(),
+          'checks': checksToMap([b]),
+        }),
+        'a',
+      ),
+      isTrue,
+    );
+  });
+
   test('ToDo für mehrere: Haken pro Person, erledigt erst, wenn alle abgehakt haben', () {
     const a = Member(uid: 'a', name: 'Anna', color: 1), b = Member(uid: 'b', name: 'Ben', color: 2);
     final i = Item.fromMap('x', {

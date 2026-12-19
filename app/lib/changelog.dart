@@ -10,6 +10,10 @@ class ChangelogEntry {
 }
 
 const changelog = [
+  ChangelogEntry('1.11.0', [
+    'ToDos kann nur noch die Person löschen, die sie erstellt hat – so wird nichts aus Versehen gelöscht',
+    'Erledigte ToDos (alle Haken dran) verschwinden nach 30 Sekunden von selbst, bis dahin geht „Rückgängig“',
+  ]),
   ChangelogEntry('1.10.0', [
     'ToDos für mehrere Personen: jede Person hakt ihren Teil selbst ab, erledigt ist es erst, wenn alle abgehakt haben',
     'Auf der Karte steht, wer schon fertig ist (✓ am Namen) und z. B. „1 von 2 abgehakt“',

@@ -49,6 +49,14 @@ Future<void> tapIn(WidgetTester t, String key) async {
   await t.tap(find.byKey(Key(key)));
 }
 
+/// Lässt die 30 Sekunden bis zum automatischen Löschen erledigter ToDos verstreichen.
+Future<void> afterAutoDelete(WidgetTester t, AppState st) async {
+  final base = st.clock;
+  st.clock = () => base().add(const Duration(minutes: 1));
+  await t.pump(const Duration(seconds: 32));
+  await t.pumpAndSettle();
+}
+
 void phone(WidgetTester t) {
   t.view.physicalSize = const Size(420 * 3, 900 * 3);
   t.view.devicePixelRatio = 3;
@@ -320,6 +328,10 @@ void main() {
     await st.assign(item('z2'), [anna]);
     await t.pumpAndSettle();
     expect(item('z2').done, isTrue);
+
+    // Erledigte ToDos verschwinden nach 30 Sekunden von selbst, offene bleiben
+    await afterAutoDelete(t, st);
+    expect(st.items.map((i) => i.id), ['z1']);
   });
 
   testWidgets('Langes Drücken öffnet das ToDo zum Bearbeiten: Text, Tag, Löschen', (t) async {
@@ -387,6 +399,55 @@ void main() {
     await t.pumpAndSettle();
     expect(st.items.single.text, 'Rasen mähen!');
     expect(st.items.single.periodKey, old);
+  });
+
+  testWidgets('ToDos löscht nur, wer sie erstellt hat; erledigte verschwinden nach 30 Sekunden', (t) async {
+    phone(t);
+    final (st, backend, _) = await makeState(joined: true);
+    final code = st.code!;
+    await backend.saveMember(code, Member(uid: 'anna', name: 'Anna', color: personColors[5]));
+    backend.put(code, fremd('a1', ListKind.todo, 'Annas Aufgabe'));
+    await st.add(ListKind.todo, 'Meine Aufgabe');
+    await t.pumpWidget(EchoTodoApp(state: st));
+    await t.pumpAndSettle();
+    Item byText(String x) => st.items.firstWhere((i) => i.text == x);
+    expect(canDelete(byText('Annas Aufgabe'), st.uid), isFalse);
+    expect(canDelete(byText('Meine Aufgabe'), st.uid), isTrue);
+    expect(canEdit(byText('Annas Aufgabe'), st.uid), isTrue);
+
+    // Annas Aufgabe lässt sich nicht wegwischen, im Bearbeiten-Fenster fehlt „Löschen“
+    await t.drag(find.text('Annas Aufgabe'), const Offset(-600, 0));
+    await t.pumpAndSettle();
+    expect(st.items.length, 2);
+    await t.longPress(find.text('Annas Aufgabe'));
+    await t.pumpAndSettle();
+    expect(find.text('ToDo bearbeiten'), findsOneWidget);
+    expect(find.byKey(const Key('loeschen')), findsNothing);
+    Navigator.of(t.element(find.text('ToDo bearbeiten'))).pop();
+    await t.pumpAndSettle();
+    await st.delete(byText('Annas Aufgabe'));
+    await t.pumpAndSettle();
+    expect(st.items.length, 2);
+
+    // Abhaken: Hinweis mit „Rückgängig“, das ToDo bleibt erst noch stehen
+    await t.tap(find.byKey(const Key('haken_a1')));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1)); // Hinweis fährt herein
+    expect(find.textContaining('verschwindet in 30 Sekunden'), findsOneWidget);
+    await t.tap(find.text('Rückgängig'));
+    await t.pumpAndSettle();
+    expect(byText('Annas Aufgabe').done, isFalse);
+
+    // Wieder abhaken und 30 Sekunden warten: weg (auch wenn Anna es erstellt hat)
+    await t.tap(find.byKey(const Key('haken_a1')));
+    await t.pumpAndSettle();
+    await afterAutoDelete(t, st);
+    expect(st.items.map((i) => i.text), ['Meine Aufgabe']);
+
+    // Eigenes ToDo darf ich wegwischen
+    await t.drag(find.text('Meine Aufgabe'), const Offset(-600, 0));
+    await t.pumpAndSettle();
+    expect(st.items, isEmpty);
   });
 
   testWidgets('Übersicht: Heute und Woche untereinander, Warnzeichen ab Freitag, Erinnerung am Samstag', (t) async {
@@ -539,6 +600,7 @@ void main() {
     expect(st.me!.solved, 5);
     // im Kopf („Hallo Jan“) und hinter „gelöst von Jan“
     expect(find.byKey(const ValueKey('medaille_bronze')), findsWidgets);
+    await afterAutoDelete(t, st);
   });
 
   testWidgets('Nur der Gründer kann Medaillen löschen', (t) async {
@@ -582,6 +644,7 @@ void main() {
     expect(st2.memberById('anna')!.solved, 7);
     await st2.resetMedals('anna');
     expect(st2.memberById('anna')!.solved, 7);
+    await afterAutoDelete(t, st);
   });
 
   test('Fokus-Timer: Start, Pause, Weiter, Ende, Zurücksetzen', () async {

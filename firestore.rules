@@ -72,11 +72,15 @@ service cloud.firestore {
         allow update: if false;
       }
 
-      // Hinweise (list == 'note') darf nur die Person ändern oder löschen, die sie geschrieben hat
+      // Hinweise (list == 'note') darf nur die Person ändern oder löschen, die sie geschrieben hat.
+      // ToDos löscht nur, wer sie erstellt hat – erledigte ToDos darf jedes Mitglied löschen
+      // (die App räumt sie automatisch weg). Einkauf darf jedes Mitglied löschen.
       match /items/{iid} {
         allow read: if isMember(fid);
         allow delete: if isMember(fid)
-          && (resource.data.get('list', 'todo') != 'note' || resource.data.createdBy == request.auth.uid);
+          && (resource.data.get('list', 'todo') == 'shop'
+            || resource.data.createdBy == request.auth.uid
+            || (resource.data.get('list', 'todo') == 'todo' && resource.data.get('done', false) == true));
         allow create: if isMember(fid)
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.text is string && request.resource.data.text.size() <= 200;
